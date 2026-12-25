@@ -1,0 +1,51 @@
+const db = require("./db");
+const { currentBusinessDate } = require("./time");
+
+const GOVERNORATES = ["القاهرة", "الجيزة", "القليوبية", "الإسكندرية", "البحيرة", "مطروح", "كفر الشيخ", "الدقهلية", "الغربية", "المنوفية", "الشرقية", "دمياط", "بورسعيد", "الإسماعيلية", "السويس", "شمال سيناء", "جنوب سيناء", "الفيوم", "بني سويف", "المنيا", "أسيوط", "سوهاج", "قنا", "الأقصر", "أسوان", "البحر الأحمر", "الوادي الجديد"];
+const CONSOLES = ["PS5", "PS4", "PS3", "Other"];
+const ROOM_FIELDS = "id,name,console_type,controllers,hourly_price,status";
+const PUBLIC_FIELDS = "p.id,p.name,p.type,p.logo,p.phone,p.secondary_phone,p.governorate,p.area,p.address,p.description,p.opening_hours,p.open_minute,p.close_minute,p.closed_days,p.booking_enabled,p.maps_url,p.social_url";
+
+const roomsOf = placeId => db.prepare(`SELECT ${ROOM_FIELDS} FROM rooms WHERE place_id=? ORDER BY id`).all(placeId);
+const photosOf = placeId => db.prepare("SELECT id,url FROM place_photos WHERE place_id=? ORDER BY id").all(placeId);
+
+// Links saved by earlier versions were not checked, so a javascript: link could still be stored.
+const safeLink = url => /^https:\/\//i.test(url || "") ? url : "";
+const present = place => ({
+  ...place, maps_url: safeLink(place.maps_url), social_url: safeLink(place.social_url),
+  open_now: place.open_minute === null || place.close_minute === null ? null : currentBusinessDate(place) !== null
+});
+
+const LISTED = "FROM places p JOIN business_applications b ON b.place_id=p.id AND b.status='approved' WHERE p.suspended=0";
+const RATING = "(SELECT ROUND(AVG(rating),1) FROM reviews WHERE place_id=p.id) AS rating,(SELECT COUNT(*) FROM reviews WHERE place_id=p.id) AS review_count";
+
+function listPlaces() {
+  const rooms = new Map();
+  for (const { place_id, ...room } of db.prepare(`SELECT place_id,${ROOM_FIELDS} FROM rooms ORDER BY id`).all()) {
+    if (!rooms.has(place_id)) rooms.set(place_id, []);
+    rooms.get(place_id).push(room);
+  }
+  return db.prepare(`SELECT ${PUBLIC_FIELDS},${RATING} ${LISTED} ORDER BY p.id DESC`).all()
+    .map(place => ({ ...present(place), rooms: rooms.get(place.id) || [] }));
+}
+
+const listedPlace = id => db.prepare(`SELECT ${PUBLIC_FIELDS},p.email AS owner_email,${RATING} ${LISTED} AND p.id=?`).get(Number(id));
+
+function placeDetails(id) {
+  const place = listedPlace(id);
+  if (!place) return null;
+  const { owner_email, ...visible } = place;
+  return {
+    ...present(visible), rooms: roomsOf(place.id), photos: photosOf(place.id),
+    reviews: db.prepare("SELECT author,rating,comment,created_at FROM reviews WHERE place_id=? ORDER BY id DESC LIMIT 50").all(place.id)
+  };
+}
+
+function ownerPlace(id) {
+  const place = db.prepare(`SELECT p.*,b.status AS verification FROM places p LEFT JOIN business_applications b ON b.place_id=p.id WHERE p.id=?`).get(id);
+  if (!place) return null;
+  delete place.password_hash;
+  return { ...present(place), rooms: roomsOf(id), photos: photosOf(id) };
+}
+
+module.exports = { GOVERNORATES, CONSOLES, ROOM_FIELDS, roomsOf, listPlaces, listedPlace, placeDetails, ownerPlace };
