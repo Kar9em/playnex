@@ -1,0 +1,26 @@
+{
+  "name": "playnex-directory",
+  "version": "2.5.0",
+  "private": true,
+  "description": "PLAYNEX: directory, booking and daily operations for PlayStation centers and cafes",
+  "main": "server.js",
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server.js",
+    "demo": "node --disable-warning=ExperimentalWarning scripts/demo.js",
+    "backup": "node --disable-warning=ExperimentalWarning scripts/backup.js",
+    "secret": "node -p \"require('crypto').randomBytes(48).toString('base64')\"",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=22.16"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "dotenv": "^16.4.7",
+    "express": "^4.22.3",
+    "express-session": "^1.18.1",
+    "helmet": "^8.3.1",
+    "multer": "^2.5.0",
+    "nodemailer": "^11.2.0"
+  }
+}

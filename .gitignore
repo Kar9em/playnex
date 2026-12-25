@@ -1,0 +1,9 @@
+node_modules/
+.env
+.env.*
+!.env.example
+data/
+data-demo/
+public/uploads/*
+!public/uploads/.gitkeep
+*.log

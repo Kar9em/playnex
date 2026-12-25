@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
+  <title>إدارة PLAYNEX</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&display=swap" rel="stylesheet">
+  <link href="/style.css" rel="stylesheet">
+</head>
+<body>
+  <header><div class="wrap nav"><a class="brand" href="/">PLAY<b>NEX</b></a><button class="btn ghost" id="logout" hidden>خروج</button></div></header>
+  <main class="wrap">
+    <a class="btn ghost slim back" href="/">→ الصفحة الرئيسية</a>
+    <form class="panel stack narrow" id="login" hidden><h1>دخول الإدارة</h1>
+      <label class="field">البريد الإلكتروني<input name="email" type="email" required autocomplete="username" dir="ltr"></label>
+      <label class="field">كلمة المرور<input name="password" type="password" required autocomplete="current-password" dir="ltr"></label><div><button class="btn">دخول</button></div></form>
+    <div class="stack" id="panel" hidden><h1>إدارة المنصة</h1><div class="totals" id="totals"></div><div class="tabs" role="tablist" id="tabs"></div><div class="stack" id="tab"></div></div>
+  </main>
+  <script src="/common.js"></script><script src="/admin.js"></script>
+</body>
+</html>

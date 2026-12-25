@@ -1,0 +1,238 @@
+const router = require("express").Router();
+const bcrypt = require("bcryptjs");
+const db = require("../db");
+const { isDuplicate } = require("../sqlite");
+const { GOVERNORATES, CONSOLES, ROOM_FIELDS, ownerPlace } = require("../places");
+const { HOLDING } = require("../bookings");
+const { MINUTE, DAY, businessDayStart } = require("../time");
+const { sendCode, checkCode } = require("../codes");
+const { tellCustomer } = require("../notify");
+const { logoUpload, photoUpload, saveImages, removeFile, UPLOAD_DIR } = require("../uploads");
+const { endOwnerSessions } = require("../session-store");
+const u = require("../util");
+const { clean, fail, wrap, limit, owner } = u;
+
+const MAX_PHOTOS = 8;
+
+router.post("/owner/register", limit("register", 10, 3600000), wrap(async (req, res) => {
+  const b = req.body, name = clean(b.name), username = clean(b.username).toLowerCase(), email = clean(b.email).toLowerCase(), phone = u.normalizePhone(b.phone), password = String(b.password || "");
+  if (name.length < 2 || !["playstation", "cafe"].includes(b.type) || username.length < 3 || !u.validEmail(email) || !u.validPhone(phone) || password.length < 8) {
+    fail(400, "أكمل البيانات بشكل صحيح. كلمة المرور 8 أحرف على الأقل.");
+  }
+  let id;
+  try {
+    id = Number(db.prepare("INSERT INTO places(name,type,username,email,phone,password_hash) VALUES(?,?,?,?,?,?)").run(name, b.type, username, email, phone, await bcrypt.hash(password, 12)).lastInsertRowid);
+  } catch (error) {
+    if (isDuplicate(error)) fail(409, "اسم المستخدم أو البريد أو الهاتف مستخدم بالفعل.");
+    throw error;
+  }
+  await u.signIn(req, { placeId: id });
+  res.status(201).json(ownerPlace(id));
+}));
+
+router.post("/login", wrap(async (req, res) => {
+  const identity = clean(req.body.username).toLowerCase(), key = u.loginKey(req, identity);
+  u.checkLogin(key);
+  const place = db.prepare("SELECT id,password_hash FROM places WHERE lower(username)=? OR lower(email)=? OR phone=?").get(identity, identity, u.normalizePhone(identity));
+  if (!place || !await bcrypt.compare(String(req.body.password || ""), place.password_hash)) { u.loginFailed(key); fail(401, "بيانات الدخول غير صحيحة"); }
+  u.loginSucceeded(key);
+  await u.signIn(req, { placeId: place.id });
+  res.json(ownerPlace(place.id));
+}));
+
+router.post("/owner/forgot", limit("otp", 20, 3600000), wrap(async (req, res) => {
+  const email = clean(req.body.email).toLowerCase();
+  if (!u.validEmail(email)) fail(400, "اكتب البريد المسجل بيه المكان.");
+  const known = db.prepare("SELECT 1 FROM places WHERE lower(email)=?").get(email);
+  // The answer is the same either way, so this form can't reveal who has an account.
+  const delivery = known ? await sendCode("reset:", email) : {};
+  res.json({ success: true, ...delivery, message: "لو البريد ده مسجل عندنا، هيوصلك عليه رمز خلال دقيقة." });
+}));
+router.post("/owner/reset", limit("otp-check", 60, 3600000), wrap(async (req, res) => {
+  const email = clean(req.body.email).toLowerCase(), password = String(req.body.password || "");
+  if (password.length < 8) fail(400, "كلمة المرور 8 أحرف على الأقل.");
+  checkCode("reset:", email, clean(req.body.code));
+  const place = db.prepare("SELECT id FROM places WHERE lower(email)=?").get(email) || fail(400, "الرمز منتهي أو غير موجود. اطلب رمزاً جديداً.");
+  db.prepare("UPDATE places SET password_hash=? WHERE id=?").run(await bcrypt.hash(password, 12), place.id);
+  endOwnerSessions(place.id);
+  res.json({ success: true, message: "تم تغيير كلمة المرور. سجّل دخولك بيها." });
+}));
+
+router.get("/me", owner, wrap((req, res) => res.json(ownerPlace(req.session.placeId) || fail(401, "سجّل الدخول أولاً"))));
+
+const minuteOfDay = value => {
+  if (!clean(value)) return null;
+  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(clean(value)) || fail(400, "مواعيد العمل غير صحيحة.");
+  return Number(m[1]) * 60 + Number(m[2]);
+};
+router.put("/place", owner, wrap((req, res) => {
+  const b = req.body, id = req.session.placeId, now = ownerPlace(id);
+  const name = clean(b.name).slice(0, 80), phone = u.normalizePhone(b.phone), secondary = u.normalizePhone(b.secondary_phone);
+  if (name.length < 2) fail(400, "الاسم قصير");
+  if (now.verification === "approved" && name !== now.name) fail(409, "المكان موثّق بالاسم ده. لتغييره تواصل مع إدارة PLAYNEX.");
+  if (!u.validPhone(phone)) fail(400, "رقم الهاتف الأساسي إجباري ويجب أن يكون صحيحاً");
+  if (secondary && !u.validPhone(secondary)) fail(400, "رقم الهاتف الإضافي غير صحيح");
+  if (clean(b.governorate) && !GOVERNORATES.includes(b.governorate)) fail(400, "اختار المحافظة من القائمة.");
+  for (const link of [b.maps_url, b.social_url]) if (clean(link) && !u.validLink(clean(link))) fail(400, "الروابط يجب أن تبدأ بـ https://");
+  const open = minuteOfDay(b.open_time), close = minuteOfDay(b.close_time);
+  if ((open === null) !== (close === null)) fail(400, "حدد ميعاد الفتح والقفل مع بعض.");
+  const closed = (Array.isArray(b.closed_days) ? b.closed_days : []).map(Number).filter(d => d >= 0 && d <= 6);
+  if (closed.length > 6) fail(400, "لازم المكان يفتح يوم واحد على الأقل.");
+  try {
+    db.prepare("UPDATE places SET name=?,phone=?,secondary_phone=?,governorate=?,area=?,address=?,description=?,opening_hours=?,open_minute=?,close_minute=?,closed_days=?,booking_enabled=?,maps_url=?,social_url=? WHERE id=?")
+      .run(name, phone, secondary, clean(b.governorate), clean(b.area).slice(0, 60), clean(b.address).slice(0, 300), clean(b.description).slice(0, 1200), clean(b.opening_hours).slice(0, 200),
+        open, close, closed.join(","), b.booking_enabled ? 1 : 0, clean(b.maps_url), clean(b.social_url), id);
+  } catch (error) {
+    if (isDuplicate(error)) fail(409, "رقم الهاتف مستخدم في حساب تاني.");
+    throw error;
+  }
+  res.json(ownerPlace(id));
+}));
+router.post("/place/logo", owner, logoUpload, wrap((req, res) => {
+  if (!req.file) fail(400, "اختر صورة PNG أو JPG أو WEBP أقل من 2MB");
+  const [file] = saveImages([req.file], UPLOAD_DIR, "logo");
+  const old = db.prepare("SELECT logo FROM places WHERE id=?").get(req.session.placeId).logo;
+  db.prepare("UPDATE places SET logo=? WHERE id=?").run("/uploads/" + file, req.session.placeId);
+  removeFile(UPLOAD_DIR, old);
+  res.json({ logo: "/uploads/" + file });
+}));
+router.post("/place/photos", owner, photoUpload, wrap((req, res) => {
+  const id = req.session.placeId, files = req.files || [];
+  if (!files.length) fail(400, "اختار صورة واحدة على الأقل.");
+  if (db.prepare("SELECT COUNT(*) AS n FROM place_photos WHERE place_id=?").get(id).n + files.length > MAX_PHOTOS) fail(400, `أقصى عدد ${MAX_PHOTOS} صور للمكان.`);
+  for (const file of saveImages(files, UPLOAD_DIR, "photo")) db.prepare("INSERT INTO place_photos(place_id,url) VALUES(?,?)").run(id, "/uploads/" + file);
+  res.status(201).json(ownerPlace(id).photos);
+}));
+router.delete("/place/photos/:id", owner, wrap((req, res) => {
+  const row = db.prepare("DELETE FROM place_photos WHERE id=? AND place_id=? RETURNING url").get(req.params.id, req.session.placeId) || fail(404, "الصورة غير موجودة.");
+  removeFile(UPLOAD_DIR, row.url);
+  res.json({ success: true });
+}));
+
+const ownRoom = req => db.prepare("SELECT * FROM rooms WHERE id=? AND place_id=?").get(req.params.id, req.session.placeId) || fail(404, "الروم غير موجودة");
+const openSession = roomId => db.prepare("SELECT * FROM play_sessions WHERE room_id=? AND ended_at IS NULL").get(roomId);
+function readRoom(input, base) {
+  const room = { ...base, ...Object.fromEntries(["name", "hourly_price", "status", "console_type", "controllers"].filter(k => input[k] !== undefined).map(k => [k, input[k]])) };
+  room.name = clean(room.name).slice(0, 60); room.controllers = Number(room.controllers);
+  room.hourly_price = clean(room.hourly_price) === "" ? NaN : Number(room.hourly_price);
+  if (!room.name || !Number.isFinite(room.hourly_price) || room.hourly_price < 0 || !["available", "occupied"].includes(room.status) ||
+    !CONSOLES.includes(room.console_type) || !Number.isInteger(room.controllers) || room.controllers < 1 || room.controllers > 8) fail(400, "بيانات الروم غير صحيحة");
+  return room;
+}
+router.post("/rooms", owner, wrap((req, res) => {
+  const r = readRoom(req.body, { status: "available", console_type: "PS5", controllers: 2 });
+  const id = db.prepare("INSERT INTO rooms(place_id,name,console_type,controllers,hourly_price,status) VALUES(?,?,?,?,?,?)").run(req.session.placeId, r.name, r.console_type, r.controllers, r.hourly_price, r.status).lastInsertRowid;
+  res.status(201).json(db.prepare(`SELECT ${ROOM_FIELDS} FROM rooms WHERE id=?`).get(id));
+}));
+router.put("/rooms/:id", owner, wrap((req, res) => {
+  const old = ownRoom(req), r = readRoom(req.body, old);
+  if (r.status === "available" && openSession(old.id)) fail(409, "الروم فيها جلسة شغالة. انهي الجلسة الأول.");
+  db.prepare("UPDATE rooms SET name=?,console_type=?,controllers=?,hourly_price=?,status=? WHERE id=?").run(r.name, r.console_type, r.controllers, r.hourly_price, r.status, old.id);
+  res.json(db.prepare(`SELECT ${ROOM_FIELDS} FROM rooms WHERE id=?`).get(old.id));
+}));
+router.delete("/rooms/:id", owner, wrap((req, res) => {
+  const room = ownRoom(req);
+  if (openSession(room.id)) fail(409, "الروم فيها جلسة شغالة. انهي الجلسة الأول.");
+  if (db.prepare(`SELECT 1 FROM bookings WHERE room_id=@id AND end_at>@now AND ${HOLDING}`).get({ id: room.id, now: Date.now() })) fail(409, "الروم عليها حجوزات جاية. الغي الحجوزات الأول.");
+  db.prepare("DELETE FROM rooms WHERE id=?").run(room.id);
+  res.json({ success: true });
+}));
+
+const itemsOf = sessionId => db.prepare("SELECT id,name,price,qty FROM session_items WHERE session_id=? ORDER BY id").all(sessionId);
+function bill(session, now = Date.now()) {
+  const minutes = Math.max(1, Math.ceil((now - session.started_at) / MINUTE));
+  const time = Math.round(minutes / 60 * session.hourly_price);
+  const items = itemsOf(session.id).reduce((sum, item) => sum + item.price * item.qty, 0);
+  return { minutes, time_amount: time, items_amount: items, total: time + items };
+}
+const BOOKING_FIELDS = "id,code,room_id,room_name,customer_name,customer_phone,start_at,end_at,price,note,status";
+/** Everything the daily board shows, in one request that the page repeats. */
+router.get("/owner/board", owner, (req, res) => {
+  const place = req.session.placeId, now = Date.now(), day = businessDayStart(now);
+  const sessions = db.prepare("SELECT s.id,s.room_id,s.booking_id,s.hourly_price,s.planned_minutes,s.started_at,b.customer_name FROM play_sessions s LEFT JOIN bookings b ON b.id=s.booking_id WHERE s.place_id=? AND s.ended_at IS NULL").all(place);
+  const income = since => db.prepare("SELECT COALESCE(SUM(total),0) AS total,COALESCE(SUM(items_amount),0) AS items,COUNT(*) AS count FROM play_sessions WHERE place_id=? AND ended_at>=?").get(place, since);
+  res.json({
+    now,
+    rooms: db.prepare(`SELECT ${ROOM_FIELDS} FROM rooms WHERE place_id=? ORDER BY id`).all(place).map(room => {
+      const session = sessions.find(s => s.room_id === room.id);
+      return { ...room, session: session ? { ...session, items: itemsOf(session.id) } : null };
+    }),
+    bookings: db.prepare(`SELECT ${BOOKING_FIELDS} FROM bookings WHERE place_id=? AND status IN ('pending','confirmed') AND end_at>? ORDER BY start_at LIMIT 200`).all(place, now - DAY),
+    today: income(day), week: income(day - 6 * DAY),
+    unread: db.prepare("SELECT COUNT(*) AS n FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE c.place_id=? AND m.sender_type='customer' AND m.read_at IS NULL").get(place).n
+  });
+});
+router.get("/owner/history", owner, (req, res) => res.json({
+  bookings: db.prepare(`SELECT ${BOOKING_FIELDS} FROM bookings WHERE place_id=? AND status NOT IN ('pending','confirmed') ORDER BY start_at DESC LIMIT 50`).all(req.session.placeId),
+  sessions: db.prepare("SELECT id,room_name,started_at,ended_at,time_amount,items_amount,total FROM play_sessions WHERE place_id=? AND ended_at IS NOT NULL ORDER BY ended_at DESC LIMIT 50").all(req.session.placeId)
+}));
+
+const start = db.transaction((placeId, room, booking, planned) => {
+  if (openSession(room.id)) fail(409, "الروم فيها جلسة شغالة بالفعل.");
+  db.prepare("INSERT INTO play_sessions(place_id,room_id,room_name,booking_id,hourly_price,planned_minutes,started_at) VALUES(?,?,?,?,?,?,?)")
+    .run(placeId, room.id, room.name, booking?.id ?? null, room.hourly_price, planned, Date.now());
+  db.prepare("UPDATE rooms SET status='occupied' WHERE id=?").run(room.id);
+});
+router.post("/rooms/:id/session", owner, wrap((req, res) => {
+  const room = ownRoom(req), planned = req.body.planned_minutes ? Number(req.body.planned_minutes) : null;
+  if (planned !== null && (!Number.isInteger(planned) || planned < 15 || planned > 1440)) fail(400, "مدة الجلسة غير صحيحة.");
+  start.immediate(req.session.placeId, room, null, planned);
+  res.status(201).json({ success: true });
+}));
+
+const liveSession = req => db.prepare("SELECT * FROM play_sessions WHERE id=? AND place_id=? AND ended_at IS NULL").get(req.params.id, req.session.placeId) || fail(404, "الجلسة غير موجودة أو انتهت.");
+router.get("/sessions/:id/bill", owner, wrap((req, res) => res.json(bill(liveSession(req)))));
+router.post("/sessions/:id/items", owner, wrap((req, res) => {
+  const session = liveSession(req), name = clean(req.body.name).slice(0, 60), price = Number(req.body.price), qty = Number(req.body.qty || 1);
+  if (!name || clean(req.body.price) === "" || !(price >= 0 && price <= 100000) || !Number.isInteger(qty) || qty < 1 || qty > 100) fail(400, "اكتب اسم الطلب وسعره وعدده.");
+  db.prepare("INSERT INTO session_items(session_id,name,price,qty) VALUES(?,?,?,?)").run(session.id, name, price, qty);
+  res.status(201).json({ success: true });
+}));
+router.delete("/sessions/:id/items/:item", owner, wrap((req, res) => {
+  db.prepare("DELETE FROM session_items WHERE id=? AND session_id=?").run(req.params.item, liveSession(req).id);
+  res.json({ success: true });
+}));
+router.post("/sessions/:id/end", owner, wrap((req, res) => {
+  const session = liveSession(req), now = Date.now(), due = bill(session, now);
+  const total = clean(req.body.total) === "" ? due.total : Number(req.body.total);
+  if (!(total >= 0 && total <= 1000000)) fail(400, "المبلغ غير صحيح.");
+  db.transaction(() => {
+    db.prepare("UPDATE play_sessions SET ended_at=?,time_amount=?,items_amount=?,total=? WHERE id=?").run(now, due.time_amount, due.items_amount, total, session.id);
+    db.prepare("UPDATE rooms SET status='available' WHERE id=?").run(session.room_id);
+    if (session.booking_id) db.prepare("UPDATE bookings SET status='completed' WHERE id=?").run(session.booking_id);
+  })();
+  res.json({ ...due, total });
+}));
+
+const NEXT = { confirm: ["pending", "confirmed"], reject: ["pending", "rejected"], cancel: ["confirmed", "cancelled"], complete: ["confirmed", "completed"], no_show: ["confirmed", "no_show"] };
+const TOLD = { confirm: "اتأكد", reject: "اترفض", cancel: "اتلغى من المكان" };
+router.post("/owner/bookings/:id/:action", owner, wrap((req, res) => {
+  const { action } = req.params, now = Date.now();
+  const booking = db.prepare("SELECT * FROM bookings WHERE id=? AND place_id=?").get(req.params.id, req.session.placeId) || fail(404, "الحجز غير موجود.");
+  const live = db.prepare("SELECT 1 FROM play_sessions WHERE booking_id=? AND ended_at IS NULL").get(booking.id);
+  if (live) fail(409, "الحجز ده ليه جلسة شغالة.");
+  if (action === "start") {
+    if (booking.status !== "confirmed") fail(409, "أكد الحجز الأول.");
+    const room = db.prepare("SELECT * FROM rooms WHERE id=?").get(booking.room_id) || fail(404, "الروم غير موجودة");
+    start.immediate(req.session.placeId, room, booking, Math.round((booking.end_at - booking.start_at) / MINUTE));
+    return res.json({ success: true });
+  }
+  const [from, to] = (Object.hasOwn(NEXT, action) && NEXT[action]) || fail(400, "إجراء غير صالح.");
+  if (booking.status !== from) fail(409, "حالة الحجز اتغيرت. حدّث الصفحة.");
+  if (action === "confirm" && booking.start_at <= now) fail(409, "ميعاد الحجز عدى.");
+  if (["complete", "no_show"].includes(action) && booking.start_at > now) fail(409, "ميعاد الحجز لسه ما جاش.");
+  db.prepare("UPDATE bookings SET status=? WHERE id=?").run(to, booking.id);
+  if (TOLD[action]) {
+    const place = db.prepare("SELECT name FROM places WHERE id=?").get(booking.place_id);
+    tellCustomer(booking.customer_id, "تحديث حجزك على PLAYNEX", `حجزك في ${place.name} (${booking.room_name}، كود ${booking.code}) ${TOLD[action]}.`);
+  }
+  res.json({ success: true });
+}));
+
+router.get("/owner/conversations", owner, (req, res) => res.json(db.prepare(`SELECT c.id,COALESCE(NULLIF(cu.name,''),cu.contact) AS customer_name,
+  (SELECT body FROM messages WHERE conversation_id=c.id ORDER BY id DESC LIMIT 1) AS last_message,
+  (SELECT COUNT(*) FROM messages WHERE conversation_id=c.id AND sender_type='customer' AND read_at IS NULL) AS unread
+  FROM conversations c JOIN customers cu ON cu.id=c.customer_id WHERE c.place_id=?
+  ORDER BY COALESCE((SELECT MAX(id) FROM messages WHERE conversation_id=c.id),0) DESC`).all(req.session.placeId)));
+
+module.exports = router;

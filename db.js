@@ -1,0 +1,153 @@
+const fs = require("fs");
+const path = require("path");
+const { Database } = require("./sqlite");
+const bcrypt = require("bcryptjs");
+const config = require("./config");
+
+for (const dir of [config.DATA_DIR, config.UPLOAD_DIR, config.EVIDENCE_DIR]) fs.mkdirSync(dir, { recursive: true });
+
+const db = new Database(path.join(config.DATA_DIR, "playstation.db"));
+db.exec("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;");
+db.exec(`
+CREATE TABLE IF NOT EXISTS places (
+ id INTEGER PRIMARY KEY, name TEXT NOT NULL, type TEXT NOT NULL CHECK(type IN ('playstation','cafe')),
+ logo TEXT, username TEXT UNIQUE NOT NULL, email TEXT UNIQUE, phone TEXT UNIQUE, secondary_phone TEXT DEFAULT '',
+ address TEXT DEFAULT '', description TEXT DEFAULT '', opening_hours TEXT DEFAULT '', maps_url TEXT DEFAULT '',
+ social_url TEXT DEFAULT '', password_hash TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS rooms (
+ id INTEGER PRIMARY KEY, place_id INTEGER NOT NULL, name TEXT NOT NULL,
+ hourly_price REAL NOT NULL CHECK(hourly_price>=0), status TEXT NOT NULL DEFAULT 'available' CHECK(status IN ('available','occupied')),
+ FOREIGN KEY(place_id) REFERENCES places(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_rooms_place ON rooms(place_id);
+CREATE TABLE IF NOT EXISTS admins (id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL, email TEXT UNIQUE, password_hash TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS customers (
+ id INTEGER PRIMARY KEY, contact TEXT NOT NULL UNIQUE, contact_type TEXT NOT NULL CHECK(contact_type IN ('email','phone')),
+ verified_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS conversations (
+ id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL, place_id INTEGER NOT NULL,
+ created_at TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(customer_id, place_id),
+ FOREIGN KEY(customer_id) REFERENCES customers(id) ON DELETE CASCADE,
+ FOREIGN KEY(place_id) REFERENCES places(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS messages (
+ id INTEGER PRIMARY KEY, conversation_id INTEGER NOT NULL, sender_type TEXT NOT NULL CHECK(sender_type IN ('customer','owner')),
+ sender_id INTEGER NOT NULL, body TEXT NOT NULL, read_at TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+ FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id,id);
+CREATE TABLE IF NOT EXISTS verification_codes (
+ id INTEGER PRIMARY KEY, contact TEXT NOT NULL, code_hash TEXT NOT NULL, expires_at INTEGER NOT NULL,
+ attempts INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, used_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_verification_contact ON verification_codes(contact, created_at);
+CREATE TABLE IF NOT EXISTS business_applications (
+ id INTEGER PRIMARY KEY, place_id INTEGER NOT NULL UNIQUE, business_email TEXT NOT NULL,
+ phone TEXT NOT NULL, address TEXT NOT NULL, maps_url TEXT DEFAULT '', social_url TEXT DEFAULT '',
+ description TEXT DEFAULT '', evidence_json TEXT NOT NULL DEFAULT '[]', email_verified INTEGER NOT NULL DEFAULT 0,
+ status TEXT NOT NULL DEFAULT 'pending_review' CHECK(status IN ('pending_review','needs_review','approved','rejected')),
+ ai_score INTEGER, ai_result TEXT, admin_note TEXT DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+ updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+ FOREIGN KEY(place_id) REFERENCES places(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS bookings (
+ id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE, place_id INTEGER NOT NULL, room_id INTEGER, room_name TEXT NOT NULL,
+ customer_id INTEGER NOT NULL, customer_name TEXT NOT NULL, customer_phone TEXT NOT NULL,
+ start_at INTEGER NOT NULL, end_at INTEGER NOT NULL, price REAL NOT NULL, note TEXT NOT NULL DEFAULT '',
+ status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','confirmed','rejected','cancelled','completed','no_show')),
+ created_at INTEGER NOT NULL,
+ FOREIGN KEY(place_id) REFERENCES places(id) ON DELETE CASCADE,
+ FOREIGN KEY(room_id) REFERENCES rooms(id) ON DELETE SET NULL,
+ FOREIGN KEY(customer_id) REFERENCES customers(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_bookings_room ON bookings(room_id,start_at);
+CREATE INDEX IF NOT EXISTS idx_bookings_place ON bookings(place_id,start_at);
+CREATE INDEX IF NOT EXISTS idx_bookings_customer ON bookings(customer_id,start_at);
+CREATE TABLE IF NOT EXISTS play_sessions (
+ id INTEGER PRIMARY KEY, place_id INTEGER NOT NULL, room_id INTEGER, room_name TEXT NOT NULL, booking_id INTEGER,
+ hourly_price REAL NOT NULL, planned_minutes INTEGER, started_at INTEGER NOT NULL, ended_at INTEGER,
+ time_amount REAL, items_amount REAL, total REAL,
+ FOREIGN KEY(place_id) REFERENCES places(id) ON DELETE CASCADE,
+ FOREIGN KEY(room_id) REFERENCES rooms(id) ON DELETE SET NULL,
+ FOREIGN KEY(booking_id) REFERENCES bookings(id) ON DELETE SET NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_one_open_session ON play_sessions(room_id) WHERE ended_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_sessions_place ON play_sessions(place_id,ended_at);
+CREATE TABLE IF NOT EXISTS session_items (
+ id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL, name TEXT NOT NULL, price REAL NOT NULL, qty INTEGER NOT NULL,
+ FOREIGN KEY(session_id) REFERENCES play_sessions(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS reviews (
+ id INTEGER PRIMARY KEY, place_id INTEGER NOT NULL, customer_id INTEGER NOT NULL, author TEXT NOT NULL,
+ rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5), comment TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL,
+ UNIQUE(place_id,customer_id),
+ FOREIGN KEY(place_id) REFERENCES places(id) ON DELETE CASCADE,
+ FOREIGN KEY(customer_id) REFERENCES customers(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS place_photos (
+ id INTEGER PRIMARY KEY, place_id INTEGER NOT NULL, url TEXT NOT NULL,
+ FOREIGN KEY(place_id) REFERENCES places(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS menu_items (
+ id INTEGER PRIMARY KEY, place_id INTEGER NOT NULL, name TEXT NOT NULL, price REAL NOT NULL,
+ FOREIGN KEY(place_id) REFERENCES places(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS tournaments (
+ id INTEGER PRIMARY KEY, place_id INTEGER NOT NULL, title TEXT NOT NULL, game TEXT NOT NULL, starts_at INTEGER NOT NULL,
+ fee REAL NOT NULL, prize TEXT NOT NULL DEFAULT '', max_players INTEGER NOT NULL,
+ FOREIGN KEY(place_id) REFERENCES places(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS tournament_players (
+ id INTEGER PRIMARY KEY, tournament_id INTEGER NOT NULL, customer_id INTEGER NOT NULL, name TEXT NOT NULL, phone TEXT NOT NULL,
+ UNIQUE(tournament_id,customer_id),
+ FOREIGN KEY(tournament_id) REFERENCES tournaments(id) ON DELETE CASCADE,
+ FOREIGN KEY(customer_id) REFERENCES customers(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS web_sessions (sid TEXT PRIMARY KEY, sess TEXT NOT NULL, expires_at INTEGER NOT NULL);
+`);
+
+// Databases created by earlier versions gain the newer columns here; nothing is dropped.
+function ensureColumn(table, column, definition) {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all();
+  if (!columns.some(c => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+}
+for (const column of ["email", "phone"]) ensureColumn("places", column, "TEXT");
+for (const column of ["secondary_phone", "address", "description", "opening_hours", "maps_url", "social_url", "governorate", "area", "closed_days"]) {
+  ensureColumn("places", column, "TEXT DEFAULT ''");
+}
+ensureColumn("places", "open_minute", "INTEGER");
+ensureColumn("places", "close_minute", "INTEGER");
+ensureColumn("places", "booking_enabled", "INTEGER NOT NULL DEFAULT 1");
+ensureColumn("places", "suspended", "INTEGER NOT NULL DEFAULT 0");
+ensureColumn("rooms", "console_type", "TEXT DEFAULT 'PS5'");
+ensureColumn("rooms", "controllers", "INTEGER NOT NULL DEFAULT 2");
+ensureColumn("customers", "name", "TEXT DEFAULT ''");
+ensureColumn("customers", "phone", "TEXT DEFAULT ''");
+ensureColumn("admins", "email", "TEXT");
+ensureColumn("business_applications", "decision_token_hash", "TEXT");
+ensureColumn("business_applications", "decision_token_expires", "INTEGER");
+
+// Earlier versions kept evidence photos under public/, where anyone with the link could open them.
+const legacyEvidence = path.join(config.UPLOAD_DIR, "business");
+if (fs.existsSync(legacyEvidence)) {
+  for (const file of fs.readdirSync(legacyEvidence)) {
+    fs.copyFileSync(path.join(legacyEvidence, file), path.join(config.EVIDENCE_DIR, file));
+    fs.unlinkSync(path.join(legacyEvidence, file));
+  }
+  fs.rmdirSync(legacyEvidence);
+}
+
+if (config.adminPassword) {
+  if (!config.adminEmail) throw new Error("ADMIN_EMAIL is required.");
+  const matches = db.prepare("SELECT id,password_hash FROM admins WHERE username=? OR lower(email)=?").all(config.adminUsername, config.adminEmail);
+  if (matches.length > 1) throw new Error("Multiple admin accounts match the configured credentials.");
+  const hash = matches[0] && bcrypt.compareSync(config.adminPassword, matches[0].password_hash)
+    ? matches[0].password_hash
+    : bcrypt.hashSync(config.adminPassword, 12);
+  if (matches.length) db.prepare("UPDATE admins SET username=?,email=?,password_hash=? WHERE id=?").run(config.adminUsername, config.adminEmail, hash, matches[0].id);
+  else db.prepare("INSERT INTO admins(username,email,password_hash) VALUES(?,?,?)").run(config.adminUsername, config.adminEmail, hash);
+}
+
+module.exports = db;

@@ -1,0 +1,64 @@
+const crypto = require("crypto");
+const db = require("./db");
+const { MINUTE, addDays, cairoDate, cairoToEpoch, isDate, openWindow, currentBusinessDate } = require("./time");
+const { fail } = require("./util");
+
+const STEP = 30;
+const DAYS_AHEAD = 14;
+const MAX_UPCOMING = 3;
+
+/** A pending request stops holding the room once its start time passes unanswered. */
+const HOLDING = "(status='confirmed' OR (status='pending' AND start_at>@now))";
+
+function busyRanges(roomId, from, to, now = Date.now()) {
+  const ranges = db.prepare(`SELECT start_at AS start,end_at AS end FROM bookings WHERE room_id=@roomId AND start_at<@to AND end_at>@from AND ${HOLDING}`).all({ roomId, from, to, now });
+  const live = db.prepare("SELECT started_at,planned_minutes FROM play_sessions WHERE room_id=? AND ended_at IS NULL").get(roomId);
+  // A session with no set length, or one running over, holds the room for the coming hour.
+  if (live) ranges.push({ start: live.started_at, end: Math.max(live.planned_minutes ? live.started_at + live.planned_minutes * MINUTE : 0, now + 60 * MINUTE) });
+  return ranges;
+}
+
+function bookableDays(place, now = Date.now()) {
+  const first = currentBusinessDate(place, now) || cairoDate(now);
+  return Array.from({ length: DAYS_AHEAD }, (_, i) => addDays(first, i)).map(date => ({ date, open: openWindow(place, date) !== null }));
+}
+
+function slots(place, room, date, hours, now = Date.now()) {
+  const window = openWindow(place, date);
+  if (!window) return [];
+  const busy = busyRanges(room.id, window.start, window.end, now);
+  const list = [];
+  for (let minute = window.from; minute + hours * 60 <= window.to; minute += STEP) {
+    const start = cairoToEpoch(date, minute), end = start + hours * 60 * MINUTE;
+    if (start <= now) continue;
+    list.push({ start, free: !busy.some(b => b.start < end && b.end > start) });
+  }
+  return list;
+}
+
+const validHours = hours => Number.isInteger(hours * 2) && hours >= 1 && hours <= 8;
+
+function readRequest(place, input) {
+  const hours = Number(input.hours || 1);
+  if (!validHours(hours)) fail(400, "مدة الحجز من ساعة لـ 8 ساعات.");
+  const room = db.prepare("SELECT * FROM rooms WHERE id=? AND place_id=?").get(Number(input.room), place.id);
+  if (!room) fail(404, "الروم غير موجودة.");
+  if (!isDate(String(input.date)) || !bookableDays(place).some(d => d.date === input.date)) fail(400, "اختار يوم خلال أسبوعين من النهارده.");
+  return { hours, room, date: input.date };
+}
+
+const create = db.transaction((place, customerId, input, { name, phone, note }) => {
+  const { hours, room, date } = readRequest(place, input);
+  const now = Date.now(), start = Number(input.start);
+  const slot = slots(place, room, date, hours, now).find(s => s.start === start);
+  if (!slot) fail(400, "الميعاد ده خارج مواعيد المكان أو عدى خلاص.");
+  if (!slot.free) fail(409, "الميعاد ده اتحجز. اختار ميعاد تاني.");
+  const upcoming = db.prepare(`SELECT COUNT(*) AS n FROM bookings WHERE customer_id=@customerId AND end_at>@now AND ${HOLDING}`).get({ customerId, now }).n;
+  if (upcoming >= MAX_UPCOMING) fail(409, `عندك ${MAX_UPCOMING} حجوزات جاية. الغي واحد منهم أو استنى لما يخلص.`);
+  const code = crypto.randomBytes(4).toString("hex").toUpperCase();
+  const id = db.prepare(`INSERT INTO bookings(code,place_id,room_id,room_name,customer_id,customer_name,customer_phone,start_at,end_at,price,note,created_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, place.id, room.id, room.name, customerId, name, phone, start, start + hours * 60 * MINUTE, room.hourly_price * hours, note, now).lastInsertRowid;
+  return db.prepare("SELECT * FROM bookings WHERE id=?").get(id);
+});
+
+module.exports = { HOLDING, DAYS_AHEAD, bookableDays, slots, readRequest, create };
