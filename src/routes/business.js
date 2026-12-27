@@ -4,7 +4,7 @@ const router = express.Router();
 const db = require("../db");
 const config = require("../config");
 const { roomsOf } = require("../places");
-const { analyzeApplication } = require("../ai");
+const { startAnalysis } = require("../ai");
 const { sendCode, checkCode } = require("../codes");
 const mail = require("../mail");
 const { evidenceUpload, saveImages, removeFile, EVIDENCE_DIR } = require("../uploads");
@@ -36,9 +36,8 @@ router.post("/verify-email-code", owner, wrap((req, res) => {
 }));
 
 async function tellAdmin(id) {
-  let ai = null;
-  try { ai = await analyzeApplication(id); } catch (error) { console.error("Gemini analysis:", error.message); }
-  if (!mail.transport || !config.adminEmail) return console.warn("Admin decision email not sent: SMTP or ADMIN_EMAIL is not configured.");
+  const ai = config.geminiKey ? await startAnalysis(id) : null;
+  if (!mail.configured || !config.adminEmail) return console.warn("Admin decision email not sent: email or ADMIN_EMAIL is not configured.");
   const row = db.prepare("SELECT b.*,p.name AS place_name,p.type FROM business_applications b JOIN places p ON p.id=b.place_id WHERE b.id=?").get(id);
   if (!row || !["pending_review", "needs_review"].includes(row.status)) return;
   const token = crypto.randomBytes(32).toString("hex");
@@ -47,8 +46,8 @@ async function tellAdmin(id) {
   const aiText = ai ? `${ai.recommendation} | ${ai.score}/100 | ${ai.summary}` : "غير متاح، يلزم فحص يدوي.";
   const facts = [["المكان", row.place_name], ["النوع", row.type === "cafe" ? "كافيه" : "مركز بلايستيشن"], ["البريد", row.business_email], ["الهاتف", row.phone], ["العنوان", row.address], ["تقييم Gemini المساعد", aiText]];
   const button = (label, url, color) => `<a href="${url}" style="display:inline-block;padding:12px 26px;background:${color};color:#fff;text-decoration:none;border-radius:9px;font-weight:bold;margin:8px 0 8px 8px">${label}</a>`;
-  await mail.transport.sendMail({
-    from: mail.from, to: config.adminEmail, subject: `PLAYNEX: طلب توثيق جديد - ${row.place_name.replace(/[\r\n]/g, " ")}`,
+  await mail.send({
+    to: config.adminEmail, subject: `PLAYNEX: طلب توثيق جديد - ${row.place_name.replace(/[\r\n]/g, " ")}`,
     text: `${facts.map(f => f.join(": ")).join("\n")}\nاعتماد: ${link("approved")}\nرفض: ${link("rejected")}`,
     html: mail.layout(`${facts.map(([k, v]) => `<p style="margin:4px 0">${k}: ${escapeHtml(v)}</p>`).join("")}<p>الصور في صفحة الإدارة: ${escapeHtml(config.appBaseUrl)}/admin</p>${button("YES — اعتماد", link("approved"), "#16805a")}${button("NO — رفض", link("rejected"), "#a8324a")}<p style="font-size:12px">الروابط صالحة 48 ساعة وتستخدم مرة واحدة.</p>`)
   });

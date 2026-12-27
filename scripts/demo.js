@@ -7,7 +7,7 @@ const dir = path.join(__dirname, "..", "data-demo");
 fs.rmSync(dir, { recursive: true, force: true });
 Object.assign(process.env, {
   NODE_ENV: "development", DATA_DIR: dir, UPLOAD_DIR: path.join(dir, "uploads"), PORT: process.env.PORT || "3000", SESSION_SECRET: crypto.randomBytes(48).toString("hex"),
-  DEV_SHOW_OTP: "true", ADMIN_USERNAME: "admin", ADMIN_EMAIL: "admin@demo.test", ADMIN_PASSWORD: "demo-1234", SMTP_HOST: "", GEMINI_API_KEY: "", GOOGLE_CLIENT_ID: "", APP_BASE_URL: ""
+  DEV_SHOW_OTP: "true", ADMIN_USERNAME: "admin", ADMIN_EMAIL: "admin@demo.test", ADMIN_PASSWORD: "demo-1234", SMTP_HOST: "", MAIL_RELAY_URL: "", GEMINI_API_KEY: "", GOOGLE_CLIENT_ID: "", APP_BASE_URL: ""
 });
 const db = require("../src/db");
 const password = require("bcryptjs").hashSync("demo-1234", 10);

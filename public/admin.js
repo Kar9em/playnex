@@ -11,9 +11,18 @@ async function load() {
   drawTabs();
   await { applications, places: placesTab, reviews }[active]();
 }
+let watching;
+async function watch(ids) {
+  if (active !== "applications" || $("#panel").hidden) return;
+  const states = await Promise.all(ids.map(id => api("GET", `/api/admin/business-applications/${id}/analysis`))).catch(() => null);
+  if (states?.some(s => s.state !== "running")) await applications().catch(() => {});
+  else watching = setTimeout(watch, 3000, ids);
+}
 const link = (url, label) => /^https:\/\//i.test(url || "") ? `<a href="${esc(url)}" target="_blank" rel="noopener">${label}</a>` : "";
 async function applications() {
   const rows = await api("GET", "/api/admin/business-applications");
+  // Notes being typed survive a refresh of the list.
+  const typed = new Map([...document.querySelectorAll("article textarea")].filter(t => t.value !== t.defaultValue).map(t => [t.closest("[data-id]").dataset.id, t.value]));
   $("#tab").innerHTML = rows.map(x => `<article class="panel stack" data-id="${x.id}">
     <div class="row between"><h2>${esc(x.place_name)} <span class="muted small ltr">@${esc(x.username)}</span></h2><span class="badge ${x.status}">${STATUS[x.status]}</span></div>
     <p>${esc(x.address)}<br><span class="ltr">${esc(x.phone)}</span> <span class="ltr">${esc(x.business_email)}</span> ${link(x.maps_url, "الخريطة")} ${link(x.social_url, "السوشيال")}</p>
@@ -21,7 +30,11 @@ async function applications() {
     <div class="thumbs">${x.evidence.map(src => `<a href="${esc(src)}" target="_blank"><img src="${esc(src)}" alt="صورة إثبات"></a>`).join("")}</div>
     ${x.ai_result ? `<div><p><strong>رأي Gemini: ${ADVICE[x.ai_result.recommendation] || ""}، ${x.ai_score}/100</strong></p><p class="muted">${esc(x.ai_result.summary)}</p>${(x.ai_result.signals || []).length ? `<p class="muted small">${x.ai_result.signals.map(esc).join("، ")}</p>` : ""}</div>` : ""}
     <label class="field">ملاحظة (بتوصل لصاحب المكان عند الرفض)<textarea rows="2" maxlength="1000">${esc(x.admin_note)}</textarea></label>
-    <div class="row">${x.status === "approved" ? "" : `<button class="btn good" data-decision="approved">اعتماد</button>`}${x.status === "rejected" ? "" : `<button class="btn bad" data-decision="rejected">${x.status === "approved" ? "سحب التوثيق" : "رفض"}</button>`}<button class="btn ghost" data-analyze>تحليل Gemini</button></div></article>`).join("") || `<div class="empty">مفيش طلبات.</div>`;
+    <div class="row">${x.status === "approved" ? "" : `<button class="btn good" data-decision="approved">اعتماد</button>`}${x.status === "rejected" ? "" : `<button class="btn bad" data-decision="rejected">${x.status === "approved" ? "سحب التوثيق" : "رفض"}</button>`}<button class="btn ghost" data-analyze ${x.analysis?.state === "running" ? "disabled" : ""}>${x.analysis?.state === "running" ? "جاري التحليل..." : "تحليل Gemini"}</button></div>
+    ${x.analysis?.state === "failed" ? `<p class="error">تعذر التحليل: ${esc(x.analysis.error)}</p>` : x.analysis ? `<p class="muted small">ممكن ياخد كام دقيقة لو النت بطيء. تقدر تكمّل شغلك عادي.</p>` : ""}</article>`).join("") || `<div class="empty">مفيش طلبات.</div>`;
+  for (const [id, value] of typed) { const box = $(`[data-id="${id}"] textarea`); if (box) box.value = value; }
+  clearTimeout(watching);
+  if (rows.some(x => x.analysis?.state === "running")) watching = setTimeout(watch, 3000, rows.filter(x => x.analysis?.state === "running").map(x => x.id));
 }
 async function placesTab() {
   places = await api("GET", "/api/admin/places");
@@ -47,7 +60,16 @@ $("#panel").onclick = event => {
   const d = button.dataset, card = button.closest("[data-id]"), place = places.find(p => p.id === Number(button.closest("[data-place]")?.dataset.place));
   if (d.tab) { active = d.tab; return run(null, load); }
   if (d.decision) return run(button, async () => { await api("POST", `/api/admin/business-applications/${card.dataset.id}/decision`, { status: d.decision, note: $("textarea", card).value }); await load(); });
-  if ("analyze" in d) return run(button, async () => { button.textContent = "جاري التحليل..."; try { await api("POST", `/api/admin/business-applications/${card.dataset.id}/analyze`); await load(); } finally { button.textContent = "تحليل Gemini"; } });
+  if ("analyze" in d) return run(button, async () => { 
+    const body = new FormData();
+    for (const img of card.querySelectorAll(".thumbs img")) {
+      const photo = await fetch(img.src).then(r => r.ok ? r.blob() : null).catch(() => null);
+      const small = photo && await shrinkImage(photo, 1024);
+      if (small?.type === "image/jpeg" && small.size < 2097152) body.append("photos", small, "photo.jpg");
+    }
+    await api("POST", `/api/admin/business-applications/${card.dataset.id}/analyze`, body);
+    await load();
+  });
   if ("add" in d) return placeForm();
   if ("edit" in d) return placeForm(place);
   if ("suspend" in d) return run(button, async () => { await api("PUT", `/api/admin/places/${place.id}`, { suspended: !place.suspended }); await load(); });

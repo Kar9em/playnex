@@ -5,8 +5,8 @@ const bcrypt = require("bcryptjs");
 const db = require("../db");
 const { isDuplicate } = require("../sqlite");
 const { decide } = require("./business");
-const { analyzeApplication } = require("../ai");
-const { removeFile, UPLOAD_DIR, EVIDENCE_DIR } = require("../uploads");
+const { startAnalysis, analysisOf } = require("../ai");
+const { analysisUpload, removeFile, UPLOAD_DIR, EVIDENCE_DIR } = require("../uploads");
 const { endOwnerSessions } = require("../session-store");
 const u = require("../util");
 const { clean, fail, wrap, admin } = u;
@@ -75,17 +75,20 @@ router.delete("/places/:id", wrap((req, res) => {
 
 router.get("/business-applications", (_req, res) => res.json(db.prepare(`SELECT b.id,b.business_email,b.phone,b.address,b.maps_url,b.social_url,b.description,b.evidence_json,b.status,b.ai_score,b.ai_result,b.admin_note,b.updated_at,
   p.name AS place_name,p.username FROM business_applications b JOIN places p ON p.id=b.place_id ORDER BY b.status IN ('pending_review','needs_review') DESC,b.updated_at DESC`).all()
-  .map(({ evidence_json, ai_result, ...row }) => ({ ...row, evidence: JSON.parse(evidence_json || "[]").map(f => "/api/admin/evidence/" + path.basename(f)), ai_result: ai_result ? JSON.parse(ai_result) : null }))));
+  .map(({ evidence_json, ai_result, ...row }) => ({ ...row, evidence: JSON.parse(evidence_json || "[]").map(f => "/api/admin/evidence/" + path.basename(f)), analysis: analysisOf(row.id), ai_result: ai_result ? JSON.parse(ai_result) : null }))));
 router.get("/evidence/:file", (req, res) => {
   const file = path.join(EVIDENCE_DIR, path.basename(req.params.file));
   if (!/\.(png|jpe?g|webp)$/i.test(file) || !fs.existsSync(file)) return res.status(404).json({ error: "الصورة غير موجودة." });
   res.set("Cache-Control", "private, no-store").sendFile(file);
 });
-router.post("/business-applications/:id/analyze", wrap(async (req, res) => {
-  if (!db.prepare("SELECT 1 FROM business_applications WHERE id=?").get(req.params.id)) fail(404, "طلب التوثيق غير موجود.");
-  try { res.json({ success: true, result: await analyzeApplication(Number(req.params.id)) }); }
-  catch (error) { console.error("Gemini analysis:", error.message); fail(502, "تعذر التحليل: " + error.message); }
+router.post("/business-applications/:id/analyze", analysisUpload, wrap((req, res) => {
+  const id = Number(req.params.id);
+  if (!db.prepare("SELECT 1 FROM business_applications WHERE id=?").get(id)) fail(404, "طلب التوثيق غير موجود.");
+  const photos = (req.files || []).map(file => ({ mime: "image/jpeg", data: file.buffer }));
+  startAnalysis(id, photos.length ? photos : undefined);
+  res.status(202).json({ success: true });
 }));
+router.get("/business-applications/:id/analysis", (req, res) => res.json(analysisOf(Number(req.params.id)) || { state: "done" }));
 router.post("/business-applications/:id/decision", wrap((req, res) => {
   if (!["approved", "rejected", "needs_review"].includes(req.body.status)) fail(400, "قرار غير صالح.");
   decide(Number(req.params.id), req.body.status, clean(req.body.note).slice(0, 1000));

@@ -1,4 +1,5 @@
 const crypto = require("crypto");
+const { railway } = require("./config");
 
 const clean = value => String(value ?? "").trim();
 const validEmail = value => /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]+$/.test(value);
@@ -23,11 +24,13 @@ function hit(key, max, windowMs) {
   if (!item || item.until < now) counters.set(key, item = { count: 0, until: now + windowMs });
   return ++item.count <= max;
 }
+// Railway reports the visitor in X-Real-IP; counting proxies there could lump all visitors together.
+const visitor = req => (railway && req.get("x-real-ip")) || req.ip;
 const limit = (name, max, windowMs) => (req, res, next) =>
-  hit(`${name}|${req.ip}`, max, windowMs) ? next() : res.status(429).json({ error: "محاولات كثيرة. حاول مرة تانية بعد شوية." });
+  hit(`${name}|${visitor(req)}`, max, windowMs) ? next() : res.status(429).json({ error: "محاولات كثيرة. حاول مرة تانية بعد شوية." });
 setInterval(() => { const now = Date.now(); for (const [k, v] of counters) if (v.until < now) counters.delete(k); }, 60000).unref();
 
-const loginKey = (req, identity) => `login|${req.ip}|${identity}`;
+const loginKey = (req, identity) => `login|${visitor(req)}|${identity}`;
 function checkLogin(key) {
   const item = counters.get(key);
   if (item && item.until > Date.now() && item.count >= 5) fail(429, "محاولات كثيرة. حاول بعد 30 ثانية.");

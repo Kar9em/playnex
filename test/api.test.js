@@ -8,7 +8,7 @@ const path = require("path");
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "playnex-"));
 Object.assign(process.env, {
   NODE_ENV: "test", DATA_DIR: path.join(dir, "data"), UPLOAD_DIR: path.join(dir, "uploads"), SESSION_SECRET: "x".repeat(40),
-  ADMIN_EMAIL: "admin@example.com", ADMIN_PASSWORD: "admin-test-pass", DEV_SHOW_OTP: "true", SMTP_HOST: "", GEMINI_API_KEY: "",
+  ADMIN_EMAIL: "admin@example.com", ADMIN_PASSWORD: "admin-test-pass", DEV_SHOW_OTP: "true", SMTP_HOST: "", MAIL_RELAY_URL: "", GEMINI_API_KEY: "test-key", GEMINI_TIMEOUT_MS: "300",
   GOOGLE_CLIENT_ID: "client-1"
 });
 // A room and an evidence photo as version 1 left them.
@@ -24,8 +24,10 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 const googleKey = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
 const realFetch = globalThis.fetch;
 let server, base;
+let gemini = async () => new Response(JSON.stringify({ error: { code: 403, message: "no" } }), { status: 403 });
 before(async () => {
   globalThis.fetch = async (url, options) => {
+    if (String(url).startsWith("https://generativelanguage.googleapis.com/")) return gemini(String(url), options);
     if (!String(url).startsWith("https://www.googleapis.com/")) return realFetch(url, options);
     return new Response(JSON.stringify({ keys: [{ ...googleKey.publicKey.export({ format: "jwk" }), kid: "k1" }] }));
   };
@@ -229,6 +231,35 @@ test("a taken phone or username gives a clear answer", async () => {
   const again = await client()("POST", "/api/owner/register", { name: "Copy", type: "cafe", username: "arena", email: "copy@example.com", phone: "01000000077", password: "password-9" });
   assert.equal(again.status, 409);
   assert.equal((await owner("PUT", "/api/place", { ...profile, phone: "01000000002" })).status, 409);
+});
+
+test("Gemini: runs in the background, recovers, and explains each failure", async () => {
+  const [{ id }] = ok(await admin("GET", "/api/admin/business-applications")), calls = [];
+  const good = { candidates: [{ content: { parts: [{ text: '{"score":80,"recommendation":"likely_legitimate","signals":["a"],"summary":"تمام"}' }] } }] };
+  const answer = (status, body) => new Response(JSON.stringify(body), { status });
+  const analyze = async (replies, body = {}) => {
+    calls.length = 0;
+    gemini = async (url, options) => { calls.push({ model: /models\/([^:]+)/.exec(url)[1], body: JSON.parse(options.body) }); return replies[Math.min(calls.length, replies.length) - 1](options); };
+    ok(await admin("POST", `/api/admin/business-applications/${id}/analyze`, body), 202);
+    for (;;) { const job = ok(await admin("GET", `/api/admin/business-applications/${id}/analysis`)); if (job.state !== "running") return job; await new Promise(done => setTimeout(done, 50)); }
+  };
+  const success = () => answer(200, good), failing = (status, error) => () => answer(status, { error });
+  const offline = code => () => { throw Object.assign(new TypeError("fetch failed"), { cause: { code } }); };
+  const silent = options => new Promise((_, reject) => options.signal.addEventListener("abort", () => reject(options.signal.reason)));
+
+  assert.equal((await analyze([success], form("photos", PNG, "photo.jpg"))).state, "done");
+  assert.deepEqual([calls.length, calls[0].model, calls[0].body.contents[0].parts.length, calls[0].body.generationConfig.thinkingConfig.thinkingLevel], [1, "gemini-3.8-flash", 2, "low"]);
+  const [row] = ok(await admin("GET", "/api/admin/business-applications"));
+  assert.deepEqual([row.ai_score, row.status, row.analysis], [80, "approved", null]);
+
+  assert.equal((await analyze([offline("ECONNRESET"), success])).state, "done", "retries a dropped connection");
+  assert.equal((await analyze([failing(404, { message: "not found" }), success])).state, "done");
+  assert.equal(calls[1].model, "gemini-3.6-flash", "falls back to another model");
+
+  const reason = async replies => (await analyze(replies)).error;
+  const [timeout, network, key, leaked, quota, model] = [await reason([silent]), await reason([offline("ENOTFOUND")]), await reason([failing(400, { message: "API key not valid." })]),
+    await reason([failing(403, { message: "Your API key was reported as leaked." })]), await reason([failing(429, { message: "quota" })]), await reason([failing(404, { message: "x" }), failing(403, { message: "x" })])];
+  assert.match(timeout, /اتأخر/); assert.match(network, /مش قادر يوصل/); assert.match(key, /غلط أو موقوف/); assert.match(leaked, /مفتاح جديد/); assert.match(quota, /حصة/); assert.match(model, /GEMINI_MODEL/);
 });
 
 test("admin can hide and delete a place", async () => {

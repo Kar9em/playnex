@@ -20,6 +20,21 @@ async function api(method, url, body) {
   return data;
 }
 
+/** A phone photo is often 4 MB; at this size it is a few hundred KB and still clear. Returns the original if it can't be read. */
+async function shrinkImage(blob, longest = 1600) {
+  try {
+    const image = await createImageBitmap(blob), scale = Math.min(1, longest / Math.max(image.width, image.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(image.width * scale); canvas.height = Math.round(image.height * scale);
+    const paint = canvas.getContext("2d");
+    paint.fillStyle = "#fff";
+    paint.fillRect(0, 0, canvas.width, canvas.height);
+    paint.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const small = await new Promise(done => canvas.toBlob(done, "image/jpeg", .82));
+    return small && small.size < blob.size ? small : blob;
+  } catch { return blob; }
+}
+
 let toastTimer;
 function toast(message, bad = false) {
   let box = $("#toast");

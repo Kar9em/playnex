@@ -183,7 +183,11 @@ async function dashboardPage(view) {
       <div><button class="btn">إرسال الطلب</button></div></form>`;
     let confirmed = verifiedEmail;
     const form = $("#apply");
-    const send = async () => { const { message } = await api("POST", "/api/business/apply", new FormData(form)); toast(message); place = await api("GET", "/api/me"); drawHead(); await drawVerify(); };
+    const send = async () => {
+      const body = new FormData(form), photos = body.getAll("evidence");
+      body.delete("evidence");
+      for (const photo of photos) body.append("evidence", await shrinkImage(photo), "photo.jpg");
+      const { message } = await api("POST", "/api/business/apply", body); toast(message); place = await api("GET", "/api/me"); drawHead(); await drawVerify(); };
     form.onsubmit = event => {
       event.preventDefault();
       const email = form.elements.business_email.value.trim().toLowerCase();

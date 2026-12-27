@@ -368,3 +368,9 @@ addEventListener("DOMContentLoaded", async () => {
   meta = options;
   render();
 });
+
+/* Install as an app. Chrome and Edge announce when it is possible; other browsers do it from their own menu. */
+let installPrompt = null;
+addEventListener("beforeinstallprompt", event => { event.preventDefault(); installPrompt = event; $("#install").hidden = false; });
+addEventListener("appinstalled", () => { $("#install").hidden = true; toast("PLAYNEX اتثبّت على جهازك."); });
+$("#install").onclick = async () => { await installPrompt?.prompt(); installPrompt = null; $("#install").hidden = true; };

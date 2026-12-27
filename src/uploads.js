@@ -31,5 +31,6 @@ module.exports = {
   logoUpload: memory(2, 1).single("logo"),
   photoUpload: memory(5, 6).array("photos", 6),
   evidenceUpload: memory(5, 5).array("evidence", 5),
+  analysisUpload: memory(2, 5).array("photos", 5),
   saveImages, removeFile, UPLOAD_DIR: config.UPLOAD_DIR, EVIDENCE_DIR: config.EVIDENCE_DIR
 };
