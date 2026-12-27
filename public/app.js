@@ -42,13 +42,15 @@ $("#nav").addEventListener("click", event => {
   if (action === "logout") run(button, async () => { await api("POST", "/api/logout"); forgetVisitor(); role = null; await go("/"); });
 });
 
+let rendered = false;
 async function render() {
   cleanup?.(); cleanup = null;
   renderNav();
   const path = location.pathname, view = $("#view");
   const place = /^\/place\/(\d+)$/.exec(path);
   $("#back").hidden = path === "/";
-  view.innerHTML = `<p class="muted">جاري التحميل...</p>`;
+  if (rendered || !view.children.length) view.innerHTML = `<p class="muted">جاري التحميل...</p>`; // the first page arrives filled in
+  rendered = true;
   try {
     if (place) await placePage(view, place[1]);
     else if (path === "/tournaments") await tournamentsPage(view);
@@ -110,7 +112,7 @@ async function homePage(view) {
 async function placePage(view, id) {
   const [p, menu, events] = await Promise.all([api("GET", `/api/places/${id}`), api("GET", `/api/places/${id}/menu`), api("GET", "/api/tournaments")]);
   const here = events.filter(t => t.place_id === p.id);
-  document.title = `${p.name} | PLAYNEX`;
+  document.title = `${p.name}، ${TYPES[p.type]}${p.area || p.governorate ? ` في ${[p.area, p.governorate].filter(Boolean).join("، ")}` : ""} | PLAYNEX`; // same as seo.js
   const phones = [p.phone, p.secondary_phone].filter(Boolean).map(n => `<a class="ltr" href="tel:${esc(n)}">${esc(n)}</a>`).join(" و ");
   const info = [
     [p.governorate, p.area, p.address].filter(Boolean).length && ["العنوان", esc([p.address, p.area, p.governorate].filter(Boolean).join("، ")) + (p.maps_url ? ` <a href="${esc(p.maps_url)}" target="_blank" rel="noopener">افتح الخريطة</a>` : "")],

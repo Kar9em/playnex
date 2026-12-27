@@ -370,6 +370,27 @@ test("Gemini: runs in the background, recovers, and explains each failure", asyn
   assert.match(timeout, /اتأخر/); assert.match(network, /مش قادر يوصل/); assert.match(key, /غلط أو موقوف/); assert.match(leaked, /مفتاح جديد/); assert.match(quota, /حصة/); assert.match(model, /GEMINI_MODEL/);
 });
 
+test("search engines get readable pages, a sitemap and nothing private", async () => {
+  ok(await owner("PUT", "/api/place", { ...profile, description: "</script><b>$& \"لعب\"" }));
+  const visitor = client(), url = `/place/${placeId}`;
+  const page = ok(await visitor("GET", url));
+  assert.match(page, /<title>Arena، مركز بلايستيشن في مدينة نصر، القاهرة \| PLAYNEX<\/title>/);
+  assert.match(page, new RegExp(`rel="canonical" href="[^"]+${url}"`));
+  assert.ok(!page.includes("</script><b>"), "owner text can't break out");
+  const data = JSON.parse(/ld\+json">(.*?)<\/script>/.exec(page)[1]);
+  assert.deepEqual([data.name, data.description], ["Arena", "</script><b>$& \"لعب\""]);
+  assert.match(ok(await visitor("GET", "/")), new RegExp(`href="${url}"`));
+  assert.match(ok(await visitor("GET", "/sitemap.xml")), new RegExp(`${url}</loc>`));
+  assert.match(ok(await visitor("GET", "/robots.txt")), /Sitemap: http/);
+  for (const path of ["/account", "/dashboard"]) assert.match(ok(await visitor("GET", path)), /content="noindex"/);
+  assert.match(ok(await visitor("GET", "/place/999"), 404), /content="noindex"/);
+
+  ok(await admin("PUT", `/api/admin/places/${placeId}`, { suspended: true }));
+  assert.equal((await visitor("GET", url)).status, 404);
+  assert.ok(!ok(await visitor("GET", "/sitemap.xml")).includes(url));
+  ok(await admin("PUT", `/api/admin/places/${placeId}`, { suspended: false }));
+});
+
 test("admin can hide and delete a place", async () => {
   ok(await admin("PUT", `/api/admin/places/${placeId}`, { suspended: true }));
   assert.equal((await stranger("GET", `/api/places/${placeId}`)).status, 404);

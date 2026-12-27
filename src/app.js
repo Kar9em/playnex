@@ -6,6 +6,7 @@ const helmet = require("helmet");
 const config = require("./config");
 const google = require("./google");
 const { SqliteStore, MAX_AGE } = require("./session-store");
+const seo = require("./seo");
 const { limit, signOut, HttpError } = require("./util");
 
 const app = express();
@@ -23,7 +24,9 @@ app.use(helmet({
   } }
 }));
 app.use("/uploads", express.static(config.UPLOAD_DIR, { maxAge: "30d", immutable: true, fallthrough: false }));
-app.use(express.static(path.join(config.ROOT, "public")));
+// index: false, so "/" reaches the route below that fills the page in.
+app.get("/index.html", (_req, res) => res.redirect(301, "/"));
+app.use(express.static(path.join(config.ROOT, "public"), { index: false }));
 
 app.use("/api", limit("api", 600, 60000), express.json({ limit: "200kb" }), session({
   name: "playnex.sid", store: new SqliteStore(), secret: config.sessionSecret, resave: false, saveUninitialized: false, rolling: true,
@@ -41,9 +44,14 @@ app.use("/api/admin", require("./routes/admin"));
 app.use("/api", require("./routes/public"), require("./routes/extras"), require("./routes/stock"), require("./routes/accounts"), require("./routes/owner"));
 app.use("/api", (_req, res) => res.status(404).json({ error: "غير موجود" }));
 
-const page = file => (_req, res) => res.set("Referrer-Policy", gsi.length ? "no-referrer-when-downgrade" : "no-referrer").sendFile(path.join(config.ROOT, "public", file));
-app.get("/admin", page("admin.html"));
-app.get(["/", "/tournaments", "/place/:id", "/account", "/dashboard"], page("index.html"));
+const referrer = (_req, res, next) => { res.set("Referrer-Policy", gsi.length ? "no-referrer-when-downgrade" : "no-referrer"); next(); };
+app.get("/robots.txt", (_req, res) => res.type("text/plain").send(seo.robots()));
+app.get("/sitemap.xml", (_req, res) => res.type("application/xml").send(seo.sitemap()));
+app.get("/admin", referrer, (_req, res) => res.sendFile(path.join(config.ROOT, "public", "admin.html")));
+app.get("/", referrer, (_req, res) => res.send(seo.home()));
+app.get("/tournaments", referrer, (_req, res) => res.send(seo.tournaments()));
+app.get("/place/:id", referrer, (req, res) => { const html = seo.place(req.params.id); res.status(html ? 200 : 404).send(html || seo.missing()); });
+app.get(["/account", "/dashboard"], referrer, (_req, res) => res.send(seo.personal()));
 app.use((_req, res) => res.redirect("/"));
 
 const UPLOAD_ERRORS = { LIMIT_FILE_SIZE: "حجم الصورة أكبر من المسموح.", LIMIT_FILE_COUNT: "عدد الصور أكبر من المسموح.", LIMIT_UNEXPECTED_FILE: "عدد الصور أكبر من المسموح." };
