@@ -24,6 +24,10 @@ const daily = () => {
   db.prepare("DELETE FROM verification_codes WHERE created_at<?").run(Date.now() - 86400000);
   backup().catch(error => console.error("Backup failed:", error.message));
 };
-daily();
-setInterval(daily, 6 * 3600000).unref();
-app.listen(config.PORT, () => console.log(`PLAYNEX: http://localhost:${config.PORT}`));
+// The reset is for the live site alone, never for a copy running elsewhere.
+const ready = config.railway ? require("./src/reset")() : Promise.resolve();
+ready.then(() => {
+  daily();
+  setInterval(daily, 6 * 3600000).unref();
+  app.listen(config.PORT, () => console.log(`PLAYNEX: http://localhost:${config.PORT}`));
+}).catch(error => { console.error("Reset failed:", error); process.exit(1); });
