@@ -5,9 +5,7 @@ let cleanup = null; // stops the timers of the page being left
 const CONSOLE = type => type === "Other" ? "جهاز آخر" : type;
 const consoleHtml = type => `<bdi>${esc(CONSOLE(type))}</bdi>`; // keeps "PS5" and the number after it in reading order
 const logoHtml = p => `<div class="logo">${p.logo ? `<img src="${esc(p.logo)}" alt="">` : esc((p.name || "?").charAt(0))}</div>`;
-const freeCount = rooms => rooms.filter(r => r.status === "available").length;
-const lights = rooms => `<div class="lights" aria-hidden="true">${rooms.map(r => `<i class="${r.status}"></i>`).join("")}</div>`;
-const freeText = rooms => !rooms.length ? "لسه مفيش رومات" : freeCount(rooms) ? `${freeCount(rooms)} من ${rooms.length} رومات فاضية` : "كل الرومات مشغولة";
+const devices = rooms => [...new Set(rooms.map(r => r.console_type))].map(consoleHtml).join("، ");
 const ratingText = p => p.review_count ? `<span class="num">★ ${p.rating}</span> <span class="muted small">(${p.review_count})</span>` : `<span class="muted small">لسه من غير تقييم</span>`;
 const minuteText = m => clock(Date.UTC(2026, 0, 1, 0, m) - 2 * 3600000); // January in Cairo is UTC+2
 const WEEKDAYS = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
@@ -41,7 +39,7 @@ $("#nav").addEventListener("click", event => {
   const button = event.target.closest("[data-nav]"), action = button?.dataset.nav;
   if (action === "customer") customerLogin(() => location.pathname === "/" ? go("/account") : render());
   if (action === "owner") ownerLogin();
-  if (action === "logout") run(button, async () => { await api("POST", "/api/logout"); role = null; await go("/"); });
+  if (action === "logout") run(button, async () => { await api("POST", "/api/logout"); forgetVisitor(); role = null; await go("/"); });
 });
 
 async function render() {
@@ -64,13 +62,13 @@ async function render() {
 }
 
 /* Directory */
-const filters = { q: "", type: "", governorate: "", console: "", sort: "new", free: false };
+const filters = { q: "", type: "", governorate: "", console: "", sort: "new", ...visit.get("filters") };
 async function homePage(view) {
   document.title = "PLAYNEX | احجز روم بلايستيشن";
   let places = await api("GET", "/api/places");
   const option = (value, label, key) => `<option value="${esc(value)}" ${filters[key] === value ? "selected" : ""}>${esc(label)}</option>`;
   view.innerHTML = `
-    <section class="lead stack"><h1>شوف الرومات الفاضية واحجز <span>ميعادك</span></h1><p class="muted">أسعار وحالة الرومات في مراكز البلايستيشن والكافيهات قبل ما تنزل.</p></section>
+    <section class="lead stack"><h1>اختار مكانك واحجز <span>ميعادك</span></h1><p class="muted">أسعار ومواعيد مراكز البلايستيشن والكافيهات قبل ما تنزل.</p></section>
     <form class="stack" id="filters">
       <div class="filters">
         <input class="bare" type="search" name="q" placeholder="اسم المكان أو المنطقة" aria-label="اسم المكان أو المنطقة" value="${esc(filters.q)}">
@@ -79,7 +77,7 @@ async function homePage(view) {
         <select class="bare" name="console" aria-label="الجهاز">${option("", "كل الأجهزة", "console")}${meta.consoles.map(c => option(c, CONSOLE(c), "console")).join("")}</select>
         <select class="bare" name="sort" aria-label="الترتيب">${option("new", "الأحدث", "sort")}${option("price", "الأرخص", "sort")}${option("rating", "الأعلى تقييماً", "sort")}</select>
       </div>
-      <div class="row between"><label class="check"><input type="checkbox" name="free" ${filters.free ? "checked" : ""}>فيه روم فاضية دلوقتي</label><span class="muted" id="count" role="status"></span></div>
+      <p class="muted" id="count" role="status"></p>
     </form>
     <div class="grid" id="grid" style="margin-top:16px"></div>`;
   const cheapest = p => p.rooms.length ? Math.min(...p.rooms.map(r => r.hourly_price)) : Infinity;
@@ -88,7 +86,7 @@ async function homePage(view) {
     const list = places.filter(p => {
       const text = [p.name, p.governorate, p.area, p.address].join(" ").toLowerCase();
       return words.every(w => text.includes(w)) && (!filters.type || p.type === filters.type) && (!filters.governorate || p.governorate === filters.governorate) &&
-        ((!filters.console && !filters.free) || p.rooms.some(r => (!filters.console || r.console_type === filters.console) && (!filters.free || (r.status === "available" && p.open_now !== false))));
+        (!filters.console || p.rooms.some(r => r.console_type === filters.console));
     });
     if (filters.sort === "price") list.sort((a, b) => cheapest(a) - cheapest(b));
     if (filters.sort === "rating") list.sort((a, b) => (b.rating || 0) - (a.rating || 0) || b.review_count - a.review_count);
@@ -96,12 +94,12 @@ async function homePage(view) {
     $("#grid").innerHTML = list.map(p => `
       <a class="panel card" href="/place/${p.id}" data-go>
         <div class="who">${logoHtml(p)}<div><h3>${esc(p.name)}</h3><p class="muted small">${TYPES[p.type]}${p.area || p.governorate ? ` في ${esc([p.area, p.governorate].filter(Boolean).join("، "))}` : ""}</p></div></div>
-        <div>${lights(p.rooms)}<p class="small" style="margin-top:6px">${p.open_now === false ? `<span class="occupied">مقفول دلوقتي</span>` : freeText(p.rooms)}</p></div>
+        <p class="small">${[p.rooms.length ? devices(p.rooms) : "لسه مفيش رومات", p.open_now === null ? "" : p.open_now ? `<span class="available">مفتوح دلوقتي</span>` : `<span class="occupied">مقفول دلوقتي</span>`].filter(Boolean).join("، ")}</p>
         <div class="row between"><span>${p.rooms.length ? `من <strong class="num">${money(cheapest(p))}</strong> للساعة` : ""}</span><span>${ratingText(p)}</span></div>
       </a>`).join("") || `<div class="empty wide">${places.length ? "مفيش مكان بالمواصفات دي. جرّب تشيل فلتر." : "لسه مفيش أماكن موثّقة على PLAYNEX."}</div>`;
   };
   const form = $("#filters");
-  form.oninput = () => { for (const key of Object.keys(filters)) filters[key] = key === "free" ? form.elements.free.checked : form.elements[key].value; draw(); };
+  form.oninput = () => { for (const key of Object.keys(filters)) filters[key] = form.elements[key].value; visit.set("filters", filters); draw(); };
   form.onsubmit = event => event.preventDefault();
   draw();
   const timer = setInterval(() => { if (!document.hidden) api("GET", "/api/places").then(fresh => { places = fresh; draw(); }).catch(() => {}); }, 30000);
@@ -143,14 +141,15 @@ async function placePage(view, id) {
 }
 
 async function bookingPanel(box, p) {
-  const roomLine = r => `<div class="row between"><div><strong>${esc(r.name)}</strong><p class="muted small">${consoleHtml(r.console_type)}، ${r.controllers === 1 ? "دراع واحد" : r.controllers === 2 ? "دراعين" : r.controllers + " دراعات"}، <span class="${r.status}">${r.status === "available" ? "فاضية" : "مشغولة"} دلوقتي</span></p></div><span class="num">${money(r.hourly_price)} للساعة</span></div>`;
+  const roomLine = r => `<div class="row between"><div><strong>${esc(r.name)}</strong><p class="muted small">${consoleHtml(r.console_type)}، ${r.controllers === 1 ? "دراع واحد" : r.controllers === 2 ? "دراعين" : r.controllers + " دراعات"}</p></div><span class="num">${money(r.hourly_price)} للساعة</span></div>`;
   box.innerHTML = `<h2>الرومات</h2><div class="lines">${p.rooms.map(roomLine).join("") || `<p class="muted">المكان لسه ما ضافش رومات.</p>`}</div>`;
   if (!p.rooms.length || role === "owner") return;
   let days;
   try { ({ days } = await api("GET", `/api/places/${p.id}/availability`)); }
   catch (error) { box.insertAdjacentHTML("beforeend", `<p class="muted">${esc(error.message)}</p>`); return; }
   const open = days.filter(d => d.open);
-  const state = { room: (p.rooms.find(r => r.status === "available") || p.rooms[0]).id, date: open[0]?.date, hours: 1, start: null };
+  const state = { room: p.rooms[0].id, date: open[0]?.date, hours: 1, start: null }, saved = visit.get("pick-" + p.id);
+  if (saved && p.rooms.some(r => r.id === saved.room) && open.some(d => d.date === saved.date)) Object.assign(state, saved);
   const area = document.createElement("div");
   area.className = "stack";
   box.append(area);
@@ -177,6 +176,7 @@ async function bookingPanel(box, p) {
     if (chip) {
       state[chip.dataset.key] = chip.dataset.key === "date" ? chip.dataset.value : Number(chip.dataset.value);
       const { key, value } = chip.dataset;
+      visit.set("pick-" + p.id, state);
       draw().then(() => $(`[data-key="${key}"][data-value="${value}"]`, area)?.focus()).catch(error => toast(error.message, true));
     }
     if (book) asCustomer(async () => {
@@ -225,23 +225,38 @@ function asCustomer(next) {
   if (role === "customer") return Promise.resolve(next()).catch(error => toast(error.message, true));
   customerLogin(next);
 }
-function customerLogin(next) {
-  const signedIn = async () => { role = "customer"; renderNav(); await next(); };
-  const codeField = { name: "code", label: "الرمز (6 أرقام)", wide: true, attrs: { inputmode: "numeric", autocomplete: "one-time-code", maxlength: 6, pattern: "[0-9]{6}", dir: "ltr" } };
+const codeField = { name: "code", label: "الرمز (6 أرقام)", wide: true, attrs: { inputmode: "numeric", autocomplete: "one-time-code", maxlength: 6, pattern: "[0-9]{6}", dir: "ltr" } };
+/** Emails a code and asks for it. After a refresh, a code sent in the last few minutes still works, so none is sent again. */
+async function askCode({ kind, email, send, title, submit, fields = [codeField], resume, onSubmit }) {
+  const last = visit.get("sent-" + kind), waiting = last?.email === email && Date.now() - last.at < 270000;
+  const request = async () => {
+    const sent = await send();
+    visit.set("sent-" + kind, { email, at: Date.now() });
+    device.set("email", email);
+    return sent.devCode ? `${sent.message}: ${sent.devCode}` : sent.message;
+  };
   openForm({
-    title: "دخول", text: "هنبعتلك رمز على بريدك. من غير كلمة مرور.", submit: "ابعت الرمز",
+    title, submit, fields, resume, text: waiting ? `اكتب الرمز اللي بعتناه على ${email}.` : await request(),
+    html: `<div><button type="button" class="link" data-resend>ابعت رمز جديد</button></div>`,
+    after: dialog => { $("[data-resend]", dialog).onclick = event => run(event.target, async () => { $("p.muted", dialog).textContent = await request(); }); },
+    onSubmit: async values => { await onSubmit(values); visit.set("sent-" + kind, null); }
+  });
+}
+const customerIn = async next => { role = "customer"; renderNav(); await next(); };
+const customerCode = (contact, next) => askCode({
+  kind: "customer", email: contact, title: "اكتب الرمز", submit: "دخول", resume: { form: "customerCode", email: contact },
+  send: () => api("POST", "/api/customer/request-code", { contact }),
+  onSubmit: async ({ code }) => { await api("POST", "/api/customer/verify-code", { contact, code }); await customerIn(next); }
+});
+function customerLogin(next) {
+  openForm({
+    title: "دخول", text: "هنبعتلك رمز على بريدك. من غير كلمة مرور.", submit: "ابعت الرمز", resume: { form: "customerLogin" },
     html: meta.googleClientId ? `<div data-google style="min-height:44px"></div><p class="muted small">أو بالبريد الإلكتروني</p>` : "",
-    fields: [{ name: "contact", label: "البريد الإلكتروني", type: "email", wide: true, attrs: { autocomplete: "email", dir: "ltr" } }],
-    onSubmit: async ({ contact }) => {
-      const sent = await api("POST", "/api/customer/request-code", { contact });
-      openForm({
-        title: "اكتب الرمز", text: sent.devCode ? `${sent.message}: ${sent.devCode}` : sent.message, submit: "دخول", fields: [codeField],
-        onSubmit: async ({ code }) => { await api("POST", "/api/customer/verify-code", { contact, code }); await signedIn(); }
-      });
-    },
+    fields: [{ name: "contact", label: "البريد الإلكتروني", type: "email", wide: true, value: device.get("email"), attrs: { autocomplete: "email", dir: "ltr" } }],
+    onSubmit: ({ contact }) => customerCode(contact.trim().toLowerCase(), next),
     after: dialog => {
       const slot = $("[data-google]", dialog);
-      if (slot) googleButton(slot, credential => run(null, async () => { await api("POST", "/api/customer/google", { credential }); dialog.close(); await signedIn(); }));
+      if (slot) googleButton(slot, credential => run(null, async () => { await api("POST", "/api/customer/google", { credential }); dialog.close(); await customerIn(next); }));
     }
   });
 }
@@ -326,15 +341,24 @@ async function openChat(id, side, title, onClose) {
 
 /* Owner sign-in */
 const newPassword = { name: "password", label: "كلمة المرور (8 أحرف على الأقل)", type: "password", attrs: { minlength: 8, autocomplete: "new-password", dir: "ltr" } };
-const ownerIn = async () => { role = "owner"; dashboardTab = "today"; await go("/dashboard"); };
-function ownerLogin() {
+const ownerIn = async (tab = "today") => { role = "owner"; rememberTab(tab); await go("/dashboard"); };
+/** Asks to sign in again right where the person is, instead of failing every click. */
+signedOut = () => {
+  const was = role;
+  if (!was) return;
+  role = null;
+  document.querySelectorAll("dialog").forEach(d => d.close());
+  renderNav();
+  if (was === "owner") ownerLogin("جلستك انتهت. ادخل تاني وهترجع لنفس الصفحة.", dashboardTab); else customerLogin(() => render());
+};
+function ownerLogin(text = "", tab = "today") {
   openForm({
-    title: "دخول أصحاب الأماكن", submit: "دخول",
-    fields: [{ name: "username", label: "اسم المستخدم أو البريد أو التليفون", wide: true, attrs: { autocomplete: "username", dir: "ltr" } }, { name: "password", label: "كلمة المرور", type: "password", wide: true, attrs: { autocomplete: "current-password", dir: "ltr" } }],
+    title: "دخول أصحاب الأماكن", text, submit: "دخول", resume: { form: "ownerLogin" },
+    fields: [{ name: "username", label: "اسم المستخدم أو البريد أو التليفون", wide: true, value: device.get("owner") || device.get("email"), attrs: { autocomplete: "username", dir: "ltr" } }, { name: "password", label: "كلمة المرور", type: "password", wide: true, attrs: { autocomplete: "current-password", dir: "ltr" } }],
     html: `<div class="row between"><button type="button" class="link" data-register>سجّل مكان جديد</button><button type="button" class="link" data-forgot>نسيت كلمة المرور</button></div>`,
-    onSubmit: async values => { await api("POST", "/api/login", values); await ownerIn(); },
+    onSubmit: async values => { await api("POST", "/api/login", values); device.set("owner", values.username.trim()); await ownerIn(tab); },
     after: dialog => {
-      $("[name=username]", dialog).focus();
+      $($("[name=username]", dialog).value ? "[name=password]" : "[name=username]", dialog).focus();
       $("[data-register]", dialog).onclick = () => { dialog.close(); ownerRegister(); };
       $("[data-forgot]", dialog).onclick = () => { dialog.close(); ownerForgot(); };
     }
@@ -342,31 +366,45 @@ function ownerLogin() {
 }
 function ownerRegister() {
   openForm({
-    title: "سجّل مكانك على PLAYNEX", text: "بعد التسجيل ضيف الرومات والأسعار والمواعيد، وقدّم طلب التوثيق عشان تظهر للعملاء.", submit: "إنشاء الحساب",
+    title: "سجّل مكانك على PLAYNEX", text: "بعد التسجيل ضيف الرومات والأسعار والمواعيد، وقدّم طلب التوثيق عشان تظهر للعملاء.", submit: "إنشاء الحساب", resume: { form: "ownerRegister" },
     fields: [{ name: "name", label: "اسم المكان", attrs: { minlength: 2 } }, { name: "type", label: "نوع المكان", options: Object.entries(TYPES) }, { name: "username", label: "اسم المستخدم", attrs: { minlength: 3, autocomplete: "username", dir: "ltr" } },
-      { name: "email", label: "البريد الإلكتروني", type: "email", attrs: { autocomplete: "email", dir: "ltr" } }, { name: "phone", label: "رقم التليفون", type: "tel", attrs: { autocomplete: "tel", dir: "ltr" } }, newPassword],
-    onSubmit: async values => { await api("POST", "/api/owner/register", values); await ownerIn(); }
+      { name: "email", label: "البريد الإلكتروني", type: "email", value: device.get("email"), attrs: { autocomplete: "email", dir: "ltr" } }, { name: "phone", label: "رقم التليفون", type: "tel", attrs: { autocomplete: "tel", dir: "ltr" } }, newPassword],
+    onSubmit: async values => { await api("POST", "/api/owner/register", values); device.set("email", values.email.trim().toLowerCase()); device.set("owner", values.username.trim()); await ownerIn(); }
   });
 }
+const ownerReset = email => askCode({
+  kind: "reset", email, title: "كلمة مرور جديدة", submit: "تغيير كلمة المرور", resume: { form: "ownerReset", email },
+  send: () => api("POST", "/api/owner/forgot", { email }), fields: [{ ...codeField, wide: false }, newPassword],
+  onSubmit: async values => { toast((await api("POST", "/api/owner/reset", { email, ...values })).message); ownerLogin(); }
+});
 function ownerForgot() {
   openForm({
-    title: "نسيت كلمة المرور", submit: "ابعت الرمز", fields: [{ name: "email", label: "بريد حساب المكان", type: "email", wide: true, attrs: { autocomplete: "email", dir: "ltr" } }],
-    onSubmit: async ({ email }) => {
-      const sent = await api("POST", "/api/owner/forgot", { email });
-      openForm({
-        title: "كلمة مرور جديدة", text: sent.devCode ? `وضع تجريبي: ${sent.devCode}` : sent.message, submit: "تغيير كلمة المرور",
-        fields: [{ name: "code", label: "الرمز (6 أرقام)", attrs: { inputmode: "numeric", autocomplete: "one-time-code", maxlength: 6, dir: "ltr" } }, newPassword],
-        onSubmit: async values => { toast((await api("POST", "/api/owner/reset", { email, ...values })).message); ownerLogin(); }
-      });
-    }
+    title: "نسيت كلمة المرور", submit: "ابعت الرمز", resume: { form: "ownerForgot" }, fields: [{ name: "email", label: "بريد حساب المكان", type: "email", wide: true, value: device.get("email"), attrs: { autocomplete: "email", dir: "ltr" } }],
+    onSubmit: ({ email }) => ownerReset(email.trim().toLowerCase())
   });
 }
+/** Opens the sign-in form that a refresh interrupted. */
+function resumeForm() {
+  const open = visit.get("open"), next = () => location.pathname === "/" ? go("/account") : render();
+  if (!open || role) return visit.set("open", null);
+  const forms = { customerLogin: () => customerLogin(next), customerCode: () => customerCode(open.email, next), ownerLogin: () => ownerLogin(), ownerRegister, ownerForgot, ownerReset: () => ownerReset(open.email) };
+  if (Object.hasOwn(forms, open.form)) return forms[open.form]();
+}
 
+/** A dropped connection must not look like being signed out. */
+async function whoAmI() {
+  for (let wait = 500; ; wait *= 2) {
+    try { return await api("GET", "/api/session"); } catch (error) { if (wait > 4000) throw error; }
+    await new Promise(done => setTimeout(done, wait));
+  }
+}
 addEventListener("DOMContentLoaded", async () => {
-  const [session, options] = await Promise.all([api("GET", "/api/session").catch(() => ({})), api("GET", "/api/meta").catch(() => meta)]);
-  role = session.role === "admin" ? null : session.role;
-  meta = options;
-  render();
+  let session;
+  try { [session, meta] = await Promise.all([whoAmI(), api("GET", "/api/meta").catch(() => meta)]); }
+  catch (error) { $("#view").innerHTML = `<div class="empty"><p>${esc(error.message)}</p><p><a href="">حاول تاني</a></p></div>`; return; }
+  role = session.role;
+  await render();
+  await run(null, async () => resumeForm());
 });
 
 /* Install as an app. Chrome and Edge announce when it is possible; other browsers do it from their own menu. */

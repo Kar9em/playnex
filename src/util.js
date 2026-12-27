@@ -16,6 +16,12 @@ class HttpError extends Error {
 const fail = (status, message) => { throw new HttpError(status, message); };
 const wrap = handler => (req, res, next) => Promise.resolve().then(() => handler(req, res, next)).catch(next);
 
+const readNumber = (value, message, { min = 0, max = 1000000 } = {}) => {
+  const n = Number(value);
+  return clean(value) !== "" && n >= min && n <= max ? n : fail(400, message);
+};
+const readPrice = value => readNumber(value, "اكتب سعر صحيح.", { max: 100000 });
+
 // In-memory counters: enough for one server process, and they reset on restart.
 const counters = new Map();
 function hit(key, max, windowMs) {
@@ -42,13 +48,29 @@ function loginFailed(key) {
 }
 const loginSucceeded = key => counters.delete(key);
 
-/** A new session id on sign-in, so an id planted earlier is useless. */
-const signIn = (req, identity) => new Promise((resolve, reject) =>
-  req.session.regenerate(error => { if (error) return reject(error); Object.assign(req.session, identity); resolve(); }));
+/** A new session id on sign-in, so an id planted earlier is useless. The admin page keeps its own sign-in beside
+ *  the site's, or signing in to one would sign the other out in every open tab. */
+const signIn = (req, identity) => new Promise((resolve, reject) => {
+  const { adminId, adminUntil, placeId, customerId } = req.session;
+  const kept = identity.adminId ? { placeId, customerId } : { adminId, adminUntil };
+  req.session.regenerate(error => { if (error) return reject(error); Object.assign(req.session, kept, identity); resolve(); });
+});
+/** Signs out one side and leaves the other. */
+function signOut(req, res, keys, done) {
+  for (const key of keys) delete req.session[key];
+  if (req.session.placeId || req.session.customerId || req.session.adminId) return done();
+  req.session.destroy(() => { res.clearCookie("playnex.sid"); done(); });
+}
 
 const guard = (key, message) => (req, res, next) => req.session[key] ? next() : res.status(401).json({ error: message });
 const owner = guard("placeId", "سجّل الدخول أولاً");
 const customer = guard("customerId", "سجّل دخول العميل أولاً");
-const admin = guard("adminId", "يلزم دخول الإدارة");
+const ADMIN_AGE = 7 * 24 * 3600000; // shorter than for everyone else, counted from the last use
+const admin = (req, res, next) => {
+  if (!req.session.adminId || !(req.session.adminUntil > Date.now())) return res.status(401).json({ error: "يلزم دخول الإدارة" });
+  if (req.session.adminUntil < Date.now() + ADMIN_AGE - 3600000) req.session.adminUntil = Date.now() + ADMIN_AGE;
+  next();
+};
+const adminIdentity = adminId => ({ adminId, adminUntil: Date.now() + ADMIN_AGE });
 
-module.exports = { clean, validEmail, normalizePhone, validPhone, validLink, hash, newCode, escapeHtml, HttpError, fail, wrap, limit, loginKey, checkLogin, loginFailed, loginSucceeded, signIn, owner, customer, admin };
+module.exports = { clean, validEmail, normalizePhone, validPhone, validLink, hash, newCode, escapeHtml, HttpError, fail, wrap, readNumber, readPrice, limit, loginKey, checkLogin, loginFailed, loginSucceeded, signIn, signOut, adminIdentity, owner, customer, admin };

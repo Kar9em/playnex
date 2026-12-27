@@ -1,27 +1,11 @@
-// The cafe menu, tournaments and the Excel export.
+// Tournaments and the sessions export.
 const router = require("express").Router();
 const db = require("../db");
 const { listedPlace } = require("../places");
 const { cairoToEpoch, cairoDate, isDate, DAY } = require("../time");
-const { notify } = require("../mail");
 const { tellCustomer } = require("../notify");
-const { clean, normalizePhone, validPhone, fail, wrap, limit, owner, customer } = require("../util");
-
-const readPrice = value => { const n = Number(value); return clean(value) !== "" && n >= 0 && n <= 100000 ? n : fail(400, "اكتب سعر صحيح."); };
-
-const menuOf = placeId => db.prepare("SELECT id,name,price FROM menu_items WHERE place_id=? ORDER BY name").all(placeId);
-router.get("/places/:id/menu", wrap((req, res) => res.json(menuOf((listedPlace(req.params.id) || fail(404, "المكان غير موجود.")).id))));
-router.get("/owner/menu", owner, (req, res) => res.json(menuOf(req.session.placeId)));
-router.post("/owner/menu", owner, wrap((req, res) => {
-  const name = clean(req.body.name).slice(0, 60) || fail(400, "اكتب اسم الصنف."), price = readPrice(req.body.price);
-  if (menuOf(req.session.placeId).length >= 100) fail(400, "أقصى عدد 100 صنف.");
-  db.prepare("INSERT INTO menu_items(place_id,name,price) VALUES(?,?,?)").run(req.session.placeId, name, price);
-  res.status(201).json({ success: true });
-}));
-router.delete("/owner/menu/:id", owner, (req, res) => {
-  db.prepare("DELETE FROM menu_items WHERE id=? AND place_id=?").run(req.params.id, req.session.placeId);
-  res.json({ success: true });
-});
+const { sendCsv } = require("../csv");
+const { clean, normalizePhone, validPhone, readPrice, fail, wrap, limit, owner, customer } = require("../util");
 
 const TOURNAMENT = "t.id,t.place_id,t.title,t.game,t.starts_at,t.fee,t.prize,t.max_players,(SELECT COUNT(*) FROM tournament_players WHERE tournament_id=t.id) AS players";
 router.get("/tournaments", (req, res) => res.json(db.prepare(`SELECT ${TOURNAMENT},p.name AS place_name,p.area,p.governorate,
@@ -40,9 +24,8 @@ const join = db.transaction((id, customerId, name, phone) => {
 router.post("/tournaments/:id/join", customer, limit("booking", 30, 3600000), wrap((req, res) => {
   const name = clean(req.body.name).slice(0, 60), phone = normalizePhone(req.body.phone);
   if (name.length < 2 || !validPhone(phone)) fail(400, "اكتب اسمك ورقم تليفون صحيح.");
-  const t = join.immediate(Number(req.params.id), req.session.customerId, name, phone);
+  join.immediate(Number(req.params.id), req.session.customerId, name, phone);
   db.prepare("UPDATE customers SET name=?,phone=? WHERE id=?").run(name, phone, req.session.customerId);
-  if (t.players + 1 === t.max_players) notify(listedPlace(t.place_id).owner_email, "بطولتك على PLAYNEX كملت", `كل الأماكن في ${t.title} اتحجزت.`);
   res.status(201).json({ success: true });
 }));
 router.post("/tournaments/:id/leave", customer, wrap((req, res) => {
@@ -71,14 +54,12 @@ router.delete("/owner/tournaments/:id", owner, wrap((req, res) => {
   res.json({ success: true });
 }));
 
-// A leading = + - @ would run as a formula in Excel. The BOM makes Excel read the Arabic correctly.
-const cell = value => { const s = String(value ?? ""); return `"${(typeof value !== "number" && /^[=+\-@\t\r]/.test(s) ? "'" + s : s).replace(/"/g, '""')}"`; };
 const cairoTime = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", hour: "2-digit", minute: "2-digit" });
 router.get("/owner/export.csv", owner, (req, res) => {
   const rows = db.prepare("SELECT * FROM play_sessions WHERE place_id=? AND ended_at IS NOT NULL ORDER BY ended_at").all(req.session.placeId);
   const lines = [["اليوم", "الروم", "البداية", "النهاية", "الدقايق", "سعر الساعة", "وقت اللعب", "الطلبات", "المدفوع"],
     ...rows.map(s => [cairoDate(s.started_at), s.room_name, cairoTime.format(s.started_at), cairoTime.format(s.ended_at), Math.ceil((s.ended_at - s.started_at) / 60000), s.hourly_price, s.time_amount, s.items_amount, s.total])];
-  res.set({ "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="playnex-sessions.csv"' }).send("\ufeff" + lines.map(l => l.map(cell).join(",")).join("\r\n"));
+  sendCsv(res, "playnex-sessions.csv", lines);
 });
 
 module.exports = router;

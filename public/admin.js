@@ -76,7 +76,8 @@ $("#panel").onclick = event => {
   if ("delete" in d) return openForm({ title: `تحذف ${place.name}؟`, text: "هيتحذف معاه الرومات والحجوزات والرسايل والتقييمات، ومش هترجع. لو عايز تخفيه بس، استخدم «إيقاف».", submit: "حذف نهائي", tone: "bad", onSubmit: async () => { await api("DELETE", `/api/admin/places/${place.id}`); await load(); } });
   if (d.review) return openForm({ title: "تحذف التقييم؟", submit: "حذف", tone: "bad", onSubmit: async () => { await api("DELETE", `/api/admin/reviews/${d.review}`); await load(); } });
 };
+signedOut = () => { if (!$("#panel").hidden) show(false); };
 function show(signedIn) { $("#login").hidden = signedIn; $("#panel").hidden = $("#logout").hidden = !signedIn; if (signedIn) run(null, load); }
 $("#login").onsubmit = event => { event.preventDefault(); run($("#login .btn"), async () => { await api("POST", "/api/admin/login", Object.fromEntries(new FormData(event.target))); event.target.reset(); show(true); }); };
-$("#logout").onclick = () => run($("#logout"), async () => { await api("POST", "/api/logout"); show(false); });
-api("GET", "/api/session").then(({ role }) => show(role === "admin")).catch(error => { show(false); toast(error.message, true); });
+$("#logout").onclick = () => run($("#logout"), async () => { await api("POST", "/api/admin/logout"); show(false); });
+api("GET", "/api/session").then(({ admin }) => show(admin)).catch(error => { show(false); toast(error.message, true); });

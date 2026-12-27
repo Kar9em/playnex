@@ -3,7 +3,7 @@ const db = require("../db");
 const { listedPlace } = require("../places");
 const bookings = require("../bookings");
 const { sendCode, checkCode } = require("../codes");
-const { notify } = require("../mail");
+const { tellOwner } = require("../notify");
 const google = require("../google");
 const { clean, validEmail, validPhone, normalizePhone, fail, wrap, limit, signIn, customer } = require("../util");
 
@@ -62,14 +62,14 @@ router.post("/bookings", limit("booking", 30, 3600000), wrap((req, res) => {
   if (name.length < 2 || !validPhone(phone)) fail(400, "اكتب اسمك ورقم تليفون صحيح عشان المكان يقدر يوصلك.");
   const booking = bookings.create.immediate(place, req.session.customerId, req.body, { name, phone, note: clean(req.body.note).slice(0, 300) });
   db.prepare("UPDATE customers SET name=?,phone=? WHERE id=?").run(name, phone, req.session.customerId);
-  notify(place.owner_email, "طلب حجز جديد على PLAYNEX", `طلب حجز جديد في ${place.name}: ${booking.room_name} باسم ${name}. افتح لوحة التحكم للتأكيد أو الرفض.`);
+  tellOwner(place.id, "طلب حجز جديد على PLAYNEX", `طلب حجز جديد في ${place.name}: ${booking.room_name} باسم ${name}. افتح لوحة التحكم للتأكيد أو الرفض.`);
   res.status(201).json({ code: booking.code, start_at: booking.start_at, price: booking.price });
 }));
 router.post("/bookings/:id/cancel", wrap((req, res) => {
   const result = db.prepare("UPDATE bookings SET status='cancelled' WHERE id=? AND customer_id=? AND status IN ('pending','confirmed') AND start_at>?").run(req.params.id, req.session.customerId, Date.now());
   if (!result.changes) fail(409, "الحجز ده ما ينفعش يتلغي دلوقتي.");
-  const row = db.prepare("SELECT b.*,p.email,p.name FROM bookings b JOIN places p ON p.id=b.place_id WHERE b.id=?").get(req.params.id);
-  notify(row.email, "إلغاء حجز على PLAYNEX", `العميل ${row.customer_name} لغى حجز ${row.room_name} في ${row.name} (كود ${row.code}).`);
+  const row = db.prepare("SELECT b.*,p.name FROM bookings b JOIN places p ON p.id=b.place_id WHERE b.id=?").get(req.params.id);
+  tellOwner(row.place_id, "إلغاء حجز على PLAYNEX", `العميل ${row.customer_name} لغى حجز ${row.room_name} في ${row.name} (كود ${row.code}).`);
   res.json({ success: true });
 }));
 

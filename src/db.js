@@ -105,6 +105,43 @@ CREATE TABLE IF NOT EXISTS tournament_players (
  FOREIGN KEY(tournament_id) REFERENCES tournaments(id) ON DELETE CASCADE,
  FOREIGN KEY(customer_id) REFERENCES customers(id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS stock_moves (
+ id INTEGER PRIMARY KEY, place_id INTEGER NOT NULL, item_id INTEGER, item_name TEXT NOT NULL,
+ kind TEXT NOT NULL CHECK(kind IN ('purchase','sale','return','count','waste','used')),
+ qty REAL NOT NULL, unit_cost REAL, note TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL,
+ FOREIGN KEY(place_id) REFERENCES places(id) ON DELETE CASCADE,
+ FOREIGN KEY(item_id) REFERENCES menu_items(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_moves_place ON stock_moves(place_id,at);
+CREATE INDEX IF NOT EXISTS idx_moves_item ON stock_moves(item_id,id);
+CREATE TABLE IF NOT EXISTS purchases (
+ id INTEGER PRIMARY KEY, place_id INTEGER NOT NULL, item_id INTEGER, item_name TEXT NOT NULL, supplier TEXT NOT NULL DEFAULT '',
+ qty REAL NOT NULL, total REAL NOT NULL, on_date TEXT NOT NULL,
+ FOREIGN KEY(place_id) REFERENCES places(id) ON DELETE CASCADE,
+ FOREIGN KEY(item_id) REFERENCES menu_items(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_purchases_place ON purchases(place_id,on_date);
+CREATE TABLE IF NOT EXISTS cash_entries (
+ id INTEGER PRIMARY KEY, place_id INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('income','expense')),
+ category TEXT NOT NULL, amount REAL NOT NULL, note TEXT NOT NULL DEFAULT '', on_date TEXT NOT NULL,
+ FOREIGN KEY(place_id) REFERENCES places(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_entries_place ON cash_entries(place_id,on_date);
+CREATE TABLE IF NOT EXISTS counter_sales (
+ id INTEGER PRIMARY KEY, place_id INTEGER NOT NULL, item_id INTEGER, name TEXT NOT NULL, price REAL NOT NULL, qty INTEGER NOT NULL,
+ unit_cost REAL, stocked INTEGER NOT NULL DEFAULT 0, sold_at INTEGER NOT NULL,
+ FOREIGN KEY(place_id) REFERENCES places(id) ON DELETE CASCADE,
+ FOREIGN KEY(item_id) REFERENCES menu_items(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_counter_sales_place ON counter_sales(place_id,sold_at);
+CREATE TABLE IF NOT EXISTS stock_counts (
+ id INTEGER PRIMARY KEY, place_id INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL,
+ FOREIGN KEY(place_id) REFERENCES places(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS stock_count_lines (
+ id INTEGER PRIMARY KEY, count_id INTEGER NOT NULL, item_name TEXT NOT NULL, expected REAL, counted REAL NOT NULL, unit_cost REAL,
+ FOREIGN KEY(count_id) REFERENCES stock_counts(id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS web_sessions (sid TEXT PRIMARY KEY, sess TEXT NOT NULL, expires_at INTEGER NOT NULL);
 `);
 
@@ -121,6 +158,7 @@ ensureColumn("places", "open_minute", "INTEGER");
 ensureColumn("places", "close_minute", "INTEGER");
 ensureColumn("places", "booking_enabled", "INTEGER NOT NULL DEFAULT 1");
 ensureColumn("places", "suspended", "INTEGER NOT NULL DEFAULT 0");
+ensureColumn("places", "verified_email", "TEXT DEFAULT ''"); // confirmed by a code, so it is asked for once
 ensureColumn("rooms", "console_type", "TEXT DEFAULT 'PS5'");
 ensureColumn("rooms", "controllers", "INTEGER NOT NULL DEFAULT 2");
 ensureColumn("customers", "name", "TEXT DEFAULT ''");
@@ -128,6 +166,15 @@ ensureColumn("customers", "phone", "TEXT DEFAULT ''");
 ensureColumn("admins", "email", "TEXT");
 ensureColumn("business_applications", "decision_token_hash", "TEXT");
 ensureColumn("business_applications", "decision_token_expires", "INTEGER");
+// stock is empty until the item is first bought or counted; cost is empty while unknown. Items not for sale are raw materials.
+ensureColumn("menu_items", "stock", "REAL");
+ensureColumn("menu_items", "cost", "REAL");
+ensureColumn("menu_items", "min_stock", "REAL NOT NULL DEFAULT 0");
+ensureColumn("menu_items", "unit", "TEXT NOT NULL DEFAULT ''");
+ensureColumn("menu_items", "for_sale", "INTEGER NOT NULL DEFAULT 1");
+ensureColumn("session_items", "item_id", "INTEGER REFERENCES menu_items(id) ON DELETE SET NULL");
+ensureColumn("session_items", "unit_cost", "REAL");
+ensureColumn("session_items", "stocked", "INTEGER NOT NULL DEFAULT 0");
 
 // Earlier versions kept evidence photos under public/, where anyone with the link could open them.
 const legacyEvidence = path.join(config.UPLOAD_DIR, "business");

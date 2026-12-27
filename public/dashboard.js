@@ -1,18 +1,20 @@
 const VERIFY = { pending_review: "قيد المراجعة", needs_review: "قيد المراجعة", approved: "موثّق وظاهر للعملاء", rejected: "الطلب اترفض" };
-let dashboardTab = "today";
+let dashboardTab = visit.get("tab") || "today";
+function rememberTab(key) { dashboardTab = key; visit.set("tab", key); }
 
 async function dashboardPage(view) {
   document.title = "لوحة التحكم | PLAYNEX";
   let place = await api("GET", "/api/me"), board = await api("GET", "/api/owner/board"), clockGap = board.now - Date.now(), menu = await api("GET", "/api/owner/menu");
-  const tabs = [["today", "النهارده"], ["bookings", "الحجوزات"], ["chats", "الرسايل"], ["events", "البطولات"], ["history", "السجل"], ["place", "بيانات المكان"], ["verify", "التوثيق"]];
+  const tabs = [["today", "النهارده"], ["bookings", "الحجوزات"], ["chats", "الرسايل"], ["stock", "البوفيه والمخزون"], ["money", "الحسابات"], ["reports", "التقارير"], ["events", "البطولات"], ["history", "السجل"], ["place", "بيانات المكان"], ["verify", "التوثيق"]];
   view.innerHTML = `<div class="stack"><div class="row between"><div class="who" id="who"></div><span id="verification"></span></div><div class="tabs" role="tablist" id="tabs"></div><div id="tab" class="stack"></div></div>`;
   const tab = $("#tab"), pending = () => board.bookings.filter(b => b.status === "pending" && b.start_at > board.now);
   const now = () => Date.now() + clockGap;
+  const accounts = accountPages({ tab, now, current: () => dashboardTab, menu: () => menu, refreshMenu: async () => { menu = await api("GET", "/api/owner/menu"); }, reload: () => reload() });
 
   function drawHead() {
     $("#who").innerHTML = `${logoHtml(place)}<h1>${esc(place.name)}</h1>`;
     $("#verification").innerHTML = place.suspended ? `<span class="badge rejected">الإدارة وقفت ظهور المكان. تواصل معاها.</span>` : `<span class="badge ${place.verification || ""}">${VERIFY[place.verification] || "لسه مش ظاهر للعملاء"}</span>`;
-    const counts = { bookings: pending().length, chats: board.unread };
+    const counts = { bookings: pending().length, chats: board.unread, stock: board.low_stock };
     $("#tabs").innerHTML = tabs.map(([key, label]) => `<button class="chip" role="tab" data-tab="${key}" aria-selected="${dashboardTab === key}">${label}${counts[key] ? `<span class="count">${counts[key]}</span>` : ""}</button>`).join("");
   }
   // A sound for new requests and messages, and once when a session runs past its time.
@@ -77,7 +79,7 @@ async function dashboardPage(view) {
     const steps = [[place.logo, "اللوجو"], [place.open_minute !== null, "مواعيد الفتح والقفل"], [place.governorate, "المحافظة"], [board.rooms.length, "روم واحدة على الأقل"], [place.verification, "طلب التوثيق"]];
     tab.innerHTML = `${place.verification === "approved" ? "" : `<section class="panel stack"><h2>عشان مكانك يظهر للعملاء</h2><ul class="steps">${steps.map(([done, label]) => `<li class="${done ? "done" : ""}">${label}</li>`).join("")}</ul></section>`}
       <div class="totals"><div><p class="muted small">إيراد النهارده</p><p class="price num">${money(board.today.total)}</p></div><div><p class="muted small">جلسات النهارده</p><p class="price num">${board.today.count}</p></div><div><p class="muted small">منها طلبات</p><p class="price num">${money(board.today.items)}</p></div><div><p class="muted small">آخر 7 أيام</p><p class="price num">${money(board.week.total)}</p></div></div>
-      <div class="board">${board.rooms.map(roomCard).join("")}</div>${board.rooms.length ? `<p class="muted small">يوم الحساب بيبدأ 6 الصبح، عشان سهرة الليل تفضل في نفس اليوم. <button class="link" data-sound>${sound ? "اقفل صوت التنبيهات" : "شغّل صوت التنبيهات"}</button></p>` : `<div class="empty">ضيف أول روم من «بيانات المكان».</div>`}`;
+      <div><button class="btn ghost slim" data-counter>+ بيع من غير جلسة</button></div><div class="board">${board.rooms.map(roomCard).join("")}</div>${board.rooms.length ? `<p class="muted small">يوم الحساب بيبدأ 6 الصبح، عشان سهرة الليل تفضل في نفس اليوم. <button class="link" data-sound>${sound ? "اقفل صوت التنبيهات" : "شغّل صوت التنبيهات"}</button></p>` : `<div class="empty">ضيف أول روم من «بيانات المكان».</div>`}`;
     tick();
   }
 
@@ -121,8 +123,6 @@ async function dashboardPage(view) {
     const locked = place.verification === "approved", off = String(place.closed_days || "").split(",").filter(Boolean);
     tab.innerHTML = `<section class="panel stack"><div class="row between"><h2>الرومات</h2><button class="btn slim" data-add-room>+ روم</button></div>
         <div class="lines">${place.rooms.map(r => `<div class="row between" data-edit="${r.id}"><div><strong>${esc(r.name)}</strong><p class="muted small">${consoleHtml(r.console_type)}، ${r.controllers} دراع، ${money(r.hourly_price)} للساعة</p></div><div class="row"><button class="btn ghost slim" data-edit-room>تعديل</button><button class="btn ghost slim" data-delete-room>حذف</button></div></div>`).join("") || `<p class="muted">لسه مفيش رومات.</p>`}</div></section>
-      <section class="panel stack"><div class="row between"><h2>المنيو</h2><button class="btn slim" data-add-menu>+ صنف</button></div>
-        <div class="lines">${menu.map(m => `<div class="row between"><span>${esc(m.name)}</span><span class="num">${money(m.price)} <button class="link" data-delete-menu="${m.id}" aria-label="حذف ${esc(m.name)}">حذف</button></span></div>`).join("") || `<p class="muted">ضيف المشاريب والأكل، وهتختارهم بضغطة وقت الجلسة وهيظهروا للعملاء.</p>`}</div></section>
       <section class="panel stack"><h2>الصور</h2><div class="row"><div class="logo">${place.logo ? `<img src="${esc(place.logo)}" alt="اللوجو">` : "؟"}</div><label class="field">اللوجو (لحد 2MB)<input type="file" id="logo" accept="image/png,image/jpeg,image/webp"></label></div>
         <div class="thumbs">${place.photos.map(x => `<figure><img src="${esc(x.url)}" alt=""><button class="link small" data-photo="${x.id}">حذف</button></figure>`).join("")}</div>
         <label class="field">ضيف صور للمكان (لحد 8 صور، 5MB للصورة)<input type="file" id="photos" multiple accept="image/png,image/jpeg,image/webp"></label></section>
@@ -133,12 +133,13 @@ async function dashboardPage(view) {
         <div class="wide stack" style="gap:6px"><span class="muted small">أيام الإجازة. لو المكان 24 ساعة، اكتب نفس الساعة في الفتح والقفل.</span><div class="row">${WEEKDAYS.map((d, i) => `<label class="check"><input type="checkbox" name="closed_days" value="${i}" ${off.includes(String(i)) ? "checked" : ""}>${d}</label>`).join("")}</div></div>
         ${[{ name: "description", label: "وصف المكان", type: "textarea", required: false, wide: true, value: place.description, attrs: { maxlength: 1200 } }, { name: "maps_url", label: "رابط الخريطة", type: "url", required: false, value: place.maps_url, attrs: { dir: "ltr", placeholder: "https://" } }, { name: "social_url", label: "رابط السوشيال", type: "url", required: false, value: place.social_url, attrs: { dir: "ltr", placeholder: "https://" } }, { name: "booking_enabled", label: "استقبل حجوزات من الموقع", type: "checkbox", value: place.booking_enabled }].map(fieldHtml).join("")}
       </div><div><button class="btn">حفظ البيانات</button></div></form>`;
+    const dropDraft = keepDraft($("#profile"), "profile");
     $("#profile").onsubmit = event => {
       event.preventDefault();
       const form = new FormData(event.target);
       run($("#profile .btn"), async () => {
         place = await api("PUT", "/api/place", { ...Object.fromEntries(form), closed_days: form.getAll("closed_days"), booking_enabled: form.has("booking_enabled") });
-        drawHead(); toast("البيانات اتحفظت.");
+        dropDraft(); drawHead(); toast("البيانات اتحفظت.");
       });
     };
     const upload = (input, field, url) => input.onchange = () => run(input, async () => {
@@ -153,7 +154,7 @@ async function dashboardPage(view) {
   // Keeps whatever is typed in the details form but not saved yet.
   async function refreshMedia() {
     const typed = $("#profile"), handler = typed.onsubmit;
-    [place, menu] = await Promise.all([api("GET", "/api/me"), api("GET", "/api/owner/menu")]);
+    place = await api("GET", "/api/me");
     drawHead(); drawPlace();
     $("#profile").replaceWith(typed);
     typed.onsubmit = handler;
@@ -175,38 +176,40 @@ async function dashboardPage(view) {
       tab.innerHTML = `<section class="panel stack"><h2>${VERIFY[application.status]}</h2><p class="muted">${application.status === "approved" ? "علامة التوثيق ظاهرة على صفحة مكانك." : "طلبك عند إدارة PLAYNEX. هنبلغك على بريد الحساب لما يتراجع."}</p></section>`;
       return;
     }
-    const a = application || {};
-    tab.innerHTML = `<form class="panel stack" id="apply"><h2>طلب التوثيق</h2><p class="muted">الصور والبيانات دي للإدارة بس، ومش بتظهر للعملاء.</p>${application ? `<p class="error">الطلب السابق اترفض.${a.admin_note ? ` السبب: ${esc(a.admin_note)}` : ""} عدّل البيانات وقدّم تاني.</p>` : ""}
-      <div class="fields">${[{ name: "business_email", label: "بريد المحل", type: "email", value: verifiedEmail || a.business_email || place.email, attrs: { dir: "ltr" } }, { name: "phone", label: "التليفون", type: "tel", value: a.phone || place.phone, attrs: { dir: "ltr" } }, { name: "address", label: "العنوان بالتفصيل", wide: true, value: a.address || place.address, attrs: { minlength: 5 } },
+    // The account's email is used as it is; it's only typed again to change it.
+    const a = application || {}, usual = verifiedEmail || a.business_email || place.email;
+    const emailField = { name: "business_email", label: "بريد المحل", type: "email", wide: true, value: usual, attrs: { dir: "ltr" } };
+    tab.innerHTML = `<form class="panel stack" id="apply"><h2>طلب التوثيق</h2><p class="muted">الصور والبيانات دي للإدارة بس، ومش بتظهر للعملاء.</p>${application ? `<p class="error">الطلب السابق اترفض.${a.admin_note ? ` السبب: ${esc(a.admin_note)}` : ""} عدّل البيانات وقدّم تاني.</p>` : ""}${usual ? `<div id="mail" class="row"><span>البريد: <bdi>${esc(usual)}</bdi>${verifiedEmail ? ` <span class="verified">✓ متأكد</span>` : ""}</span><input type="hidden" name="business_email" value="${esc(usual)}"><button type="button" class="link" data-other-mail>استخدم بريد تاني</button></div>` : ""}
+      <div class="fields">${[...(usual ? [] : [emailField]), { name: "phone", label: "التليفون", type: "tel", value: a.phone || place.phone, attrs: { dir: "ltr" } }, { name: "address", label: "العنوان بالتفصيل", wide: true, value: a.address || place.address, attrs: { minlength: 5 } },
         { name: "maps_url", label: "رابط الخريطة (اختياري)", type: "url", required: false, value: a.maps_url || place.maps_url, attrs: { dir: "ltr" } }, { name: "social_url", label: "رابط السوشيال (اختياري)", type: "url", required: false, value: a.social_url || place.social_url, attrs: { dir: "ltr" } },
         { name: "description", label: "وصف مختصر", type: "textarea", wide: true, value: a.description || place.description, attrs: { minlength: 10, maxlength: 1200 } }, { name: "evidence", label: "صور حقيقية للمكان (لحد 5 صور، 5MB للصورة)", type: "file", wide: true, attrs: { multiple: "", accept: "image/png,image/jpeg,image/webp" } }].map(fieldHtml).join("")}</div>
       <div><button class="btn">إرسال الطلب</button></div></form>`;
     let confirmed = verifiedEmail;
-    const form = $("#apply");
+    const form = $("#apply"), dropDraft = keepDraft(form, "apply");
+    if ($("[data-other-mail]")) $("[data-other-mail]").onclick = () => { $("#mail").innerHTML = fieldHtml(emailField); $("#mail input").focus(); };
     const send = async () => {
       const body = new FormData(form), photos = body.getAll("evidence");
       body.delete("evidence");
       for (const photo of photos) body.append("evidence", await shrinkImage(photo), "photo.jpg");
-      const { message } = await api("POST", "/api/business/apply", body); toast(message); place = await api("GET", "/api/me"); drawHead(); await drawVerify(); };
+      const { message } = await api("POST", "/api/business/apply", body); dropDraft(); toast(message); place = await api("GET", "/api/me"); drawHead(); await drawVerify(); };
     form.onsubmit = event => {
       event.preventDefault();
       const email = form.elements.business_email.value.trim().toLowerCase();
       run($(".btn", form), async () => {
         if (confirmed === email) return send();
-        const sent = await api("POST", "/api/business/request-email-code", { email });
-        openForm({
-          title: "أكد بريد المحل", text: sent.devCode ? `${sent.message}: ${sent.devCode}` : sent.message, submit: "تأكيد وإرسال الطلب",
-          fields: [{ name: "code", label: "الرمز (6 أرقام)", wide: true, attrs: { inputmode: "numeric", autocomplete: "one-time-code", maxlength: 6, dir: "ltr" } }],
+        await askCode({
+          kind: "business", email, title: "أكد بريد المحل", submit: "تأكيد وإرسال الطلب", send: () => api("POST", "/api/business/request-email-code", { email }),
           onSubmit: async ({ code }) => { if (confirmed !== email) { await api("POST", "/api/business/verify-email-code", { email, code }); confirmed = email; } await send(); }
         });
       });
     };
   }
 
-  const draw = { today: drawToday, bookings: drawBookings, chats: drawChats, events: drawEvents, history: drawHistory, place: drawPlace, verify: drawVerify };
+  const draw = { today: drawToday, bookings: drawBookings, chats: drawChats, stock: accounts.drawStock, money: accounts.drawMoney, reports: accounts.drawReports, events: drawEvents, history: drawHistory, place: drawPlace, verify: drawVerify };
   async function show(key) {
-    dashboardTab = key;
+    rememberTab(key);
     drawHead();
+    $("#tabs [aria-selected=true]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
     if (key === "place" || key === "today") place = await api("GET", "/api/me");
     if (dashboardTab === key) await draw[key]();
   }
@@ -217,11 +220,12 @@ async function dashboardPage(view) {
     if (!button) return;
     const room = board.rooms.find(r => r.id === Number(hit("[data-room]")?.dataset.room)), d = button.dataset;
     if (d.tab) return run(null, () => show(d.tab));
+    if (accounts.click(button)) return;
     if (d.chat) return openChat(Number(d.chat), "owner", d.title, () => { drawChats().catch(() => {}); reload().catch(() => {}); });
     if (d.act) {
       const id = hit("[data-booking]").dataset.booking, go = () => act(button, "POST", `/api/owner/bookings/${id}/${d.act}`);
       if (!["reject", "cancel", "no_show"].includes(d.act)) return go();
-      return openForm({ title: { reject: "ترفض طلب الحجز؟", cancel: "تلغي الحجز المؤكد؟", no_show: "العميل ما حضرش؟" }[d.act], text: d.act === "no_show" ? "" : "العميل هيوصله إشعار.", submit: "أيوه", tone: "bad", onSubmit: async () => { await api("POST", `/api/owner/bookings/${id}/${d.act}`); await reload(); } });
+      return openForm({ title: { reject: "ترفض طلب الحجز؟", cancel: "تلغي الحجز المؤكد؟", no_show: "العميل ما حضرش؟" }[d.act], text: { reject: "العميل هيشوف الرد في «حجوزاتي».", cancel: "العميل هيوصله إيميل بالإلغاء.", no_show: "" }[d.act], submit: "أيوه", tone: "bad", onSubmit: async () => { await api("POST", `/api/owner/bookings/${id}/${d.act}`); await reload(); } });
     }
     if (d.arrived) return act(button, "POST", `/api/owner/bookings/${d.arrived}/start`);
     if (d.toggle) return act(button, "PUT", `/api/rooms/${room.id}`, { status: d.toggle });
@@ -229,21 +233,8 @@ async function dashboardPage(view) {
       title: `جلسة في ${room.name}`, submit: "ابدأ العدّاد", fields: [{ name: "planned_minutes", label: "المدة", wide: true, options: [["", "وقت مفتوح"], [30, "نص ساعة"], [60, "ساعة"], [90, "ساعة ونص"], [120, "ساعتين"], [180, "3 ساعات"], [240, "4 ساعات"]], required: false }],
       onSubmit: async values => { await api("POST", `/api/rooms/${room.id}/session`, values); await reload(); }
     });
-    if ("item" in d) return openForm({
-      title: `طلب لـ ${room.name}`, submit: "ضيف للحساب",
-      html: menu.length ? `<div class="chips">${menu.map(m => `<button type="button" class="chip" data-pick="${m.id}">${esc(m.name)}</button>`).join("")}</div>` : "",
-      after: dialog => dialog.querySelectorAll("[data-pick]").forEach(chip => chip.onclick = () => {
-        const item = menu.find(m => m.id === Number(chip.dataset.pick));
-        $("[name=name]", dialog).value = item.name;
-        $("[name=price]", dialog).value = item.price;
-        dialog.querySelectorAll("[data-pick]").forEach(c => c.setAttribute("aria-pressed", String(c === chip)));
-      }),
-      fields: [{ name: "name", label: "الطلب", wide: true, attrs: { maxlength: 60, placeholder: "شاي" } }, { name: "price", label: "سعر الواحد", type: "number", attrs: { min: 0, step: "any" } }, { name: "qty", label: "العدد", type: "number", value: 1, attrs: { min: 1, max: 100 } }],
-      onSubmit: async values => { await api("POST", `/api/sessions/${room.session.id}/items`, values); await reload(); }
-    });
+    if ("item" in d) return accounts.orderForm({ title: `طلب لـ ${room.name}`, submit: "ضيف للحساب", url: `/api/sessions/${room.session.id}/items` });
     if ("sound" in d) { sound = !sound; localStorage.setItem("playnex-sound", sound ? "on" : "off"); drawToday(); return beep(); }
-    if ("addMenu" in d) return openForm({ title: "صنف جديد", fields: [{ name: "name", label: "الصنف", attrs: { maxlength: 60 } }, { name: "price", label: "السعر (جنيه)", type: "number", attrs: { min: 0, step: "any" } }], onSubmit: async values => { await api("POST", "/api/owner/menu", values); await refreshMedia(); } });
-    if (d.deleteMenu) return run(button, async () => { await api("DELETE", `/api/owner/menu/${d.deleteMenu}`); await refreshMedia(); });
     if ("addEvent" in d) return openForm({
       title: "بطولة جديدة", submit: "إعلان البطولة",
       fields: [{ name: "title", label: "اسم البطولة", wide: true, attrs: { minlength: 3, maxlength: 80 } }, { name: "game", label: "اللعبة", attrs: { maxlength: 60 } }, { name: "max_players", label: "عدد اللاعبين", type: "number", value: 16, attrs: { min: 2, max: 256 } }, { name: "date", label: "اليوم", type: "date" }, { name: "time", label: "الساعة", type: "time" },
@@ -255,7 +246,7 @@ async function dashboardPage(view) {
     if ("end" in d) return run(button, async () => {
       const bill = await api("GET", `/api/sessions/${room.session.id}/bill`);
       openForm({
-        title: `حساب ${room.name}`, submit: "إنهاء الجلسة",
+        title: `حساب ${room.name}`, submit: "إنهاء الجلسة", draft: false,
         html: `<div class="lines"><div class="row between"><span>وقت اللعب، ${bill.minutes} دقيقة</span><span class="num">${money(bill.time_amount)}</span></div><div class="row between"><span>الطلبات</span><span class="num">${money(bill.items_amount)}</span></div></div>`,
         fields: [{ name: "total", label: "المبلغ المدفوع (عدّله لو فيه خصم)", type: "number", wide: true, value: bill.total, attrs: { min: 0, step: "any" } }],
         onSubmit: async values => { await api("POST", `/api/sessions/${room.session.id}/end`, values); await reload(); toast(`${room.name} بقت فاضية.`); }

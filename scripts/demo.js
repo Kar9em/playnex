@@ -10,6 +10,7 @@ Object.assign(process.env, {
   DEV_SHOW_OTP: "true", ADMIN_USERNAME: "admin", ADMIN_EMAIL: "admin@demo.test", ADMIN_PASSWORD: "demo-1234", SMTP_HOST: "", MAIL_RELAY_URL: "", GEMINI_API_KEY: "", GOOGLE_CLIENT_ID: "", APP_BASE_URL: ""
 });
 const db = require("../src/db");
+const { addDays, businessDate } = require("../src/time");
 const password = require("bcryptjs").hashSync("demo-1234", 10);
 const HOUR = 3600000, now = Date.now();
 
@@ -37,7 +38,19 @@ db.prepare("INSERT INTO session_items(session_id,name,price,qty) VALUES(?,'شا�
 db.prepare("UPDATE rooms SET status='occupied' WHERE id=?").run(roomIds[0]);
 db.prepare("INSERT INTO reviews(place_id,customer_id,author,rating,comment,created_at) VALUES(2,?,'عميل',4,'تقييم تجريبي.',?)").run(customer, now);
 
-for (const [name, price] of [["شاي", 15], ["قهوة", 25], ["بيبسي", 20]]) db.prepare("INSERT INTO menu_items(place_id,name,price) VALUES(1,?,?)").run(name, price);
+const today = businessDate(now);
+const item = db.prepare("INSERT INTO menu_items(place_id,name,price,cost,stock,min_stock,unit,for_sale) VALUES(1,?,?,?,?,?,?,?)");
+for (const row of [["شاي", 15, 4, null, 0, "", 1], ["قهوة", 25, 8, null, 0, "", 1], ["بيبسي", 20, 12, 30, 10, "علبة", 1], ["شيبسي", 15, 9, 4, 6, "كيس", 1], ["ساندوتش", 40, null, null, 0, "", 1], ["سكر", 0, 32, 3.5, 1, "كيلو", 0]]) item.run(...row);
+const played = db.prepare("INSERT INTO play_sessions(place_id,room_id,room_name,hourly_price,started_at,ended_at,time_amount,items_amount,total) VALUES(1,?,?,60,?,?,?,?,?)");
+const ordered = db.prepare("INSERT INTO session_items(session_id,item_id,name,price,qty,unit_cost,stocked) VALUES(?,?,?,?,?,?,0)");
+const entry = db.prepare("INSERT INTO cash_entries(place_id,kind,category,amount,note,on_date) VALUES(1,?,?,?,?,?)");
+for (let day = 0; day < 20; day++) for (let n = 0; n < 2 + day % 3; n++) {
+  const end = now - day * 24 * HOUR - (n * 2 + 1) * HOUR, hours = 1 + n % 3, room = n % 4, food = 20 * (1 + n % 2);
+  const id = played.run(roomIds[room], places[0][7][room][0], end - hours * HOUR, end, hours * 60, food, hours * 60 + food).lastInsertRowid;
+  ordered.run(id, 3, "بيبسي", 20, 1 + n % 2, 12);
+}
+for (const [kind, category, amount, note, days] of [["expense", "إيجار", 3000, "", 15], ["expense", "كهرباء", 450, "", 6], ["expense", "مرتبات", 800, "وردية الأسبوع", 2], ["income", "اشتراكات بطولات", 400, "بطولة تجريبية", 3]]) entry.run(kind, category, amount, note, addDays(today, -days));
+for (const [id, name, qty, total, days] of [[3, "بيبسي", 48, 576, 9], [4, "شيبسي", 24, 216, 4], [6, "سكر", 5, 160, 4]]) db.prepare("INSERT INTO purchases(place_id,item_id,item_name,supplier,qty,total,on_date) VALUES(1,?,?,'مورّد تجريبي',?,?,?)").run(id, name, qty, total, addDays(today, -days));
 db.prepare("INSERT INTO tournaments(place_id,title,game,starts_at,fee,prize,max_players) VALUES(1,'بطولة تجريبية','لعبة كورة',?,50,'جايزة تجريبية',16)").run(nextHour + 72 * HOUR);
 
 console.log("Demo data only. Password for every account: demo-1234\n  owner: demo   admin: admin@demo.test   customer: customer@demo.test (the code shows on screen)");

@@ -1,3 +1,4 @@
+const fs = require("fs");
 const path = require("path");
 const express = require("express");
 const session = require("express-session");
@@ -5,7 +6,7 @@ const helmet = require("helmet");
 const config = require("./config");
 const google = require("./google");
 const { SqliteStore, MAX_AGE } = require("./session-store");
-const { limit, HttpError } = require("./util");
+const { limit, signOut, HttpError } = require("./util");
 
 const app = express();
 app.set("trust proxy", config.trustProxy);
@@ -28,13 +29,16 @@ app.use("/api", limit("api", 600, 60000), express.json({ limit: "200kb" }), sess
   name: "playnex.sid", store: new SqliteStore(), secret: config.sessionSecret, resave: false, saveUninitialized: false, rolling: true,
   cookie: { httpOnly: true, sameSite: "lax", secure: config.production, maxAge: MAX_AGE }
 }));
-app.get("/api/session", (req, res) => res.json({ role: req.session.placeId ? "owner" : req.session.customerId ? "customer" : req.session.adminId ? "admin" : null }));
-app.post("/api/logout", (req, res) => req.session.destroy(() => res.clearCookie("playnex.sid").json({ success: true })));
+// data_since shows from outside whether the data outlives a restart.
+const started = new Date().toISOString();
+app.get("/api/health", (_req, res) => res.json({ version: require("../package.json").version, started_at: started, data_since: fs.statSync(path.join(config.DATA_DIR, "playstation.db")).birthtime }));
+app.get("/api/session", (req, res) => res.json({ role: req.session.placeId ? "owner" : req.session.customerId ? "customer" : null, admin: req.session.adminUntil > Date.now() }));
+app.post("/api/logout", (req, res) => signOut(req, res, ["placeId", "customerId"], () => res.json({ success: true })));
 app.use("/api/customer", require("./routes/customer"));
 app.use("/api/chat", require("./routes/chat"));
 app.use("/api/business", require("./routes/business").router);
 app.use("/api/admin", require("./routes/admin"));
-app.use("/api", require("./routes/public"), require("./routes/extras"), require("./routes/owner"));
+app.use("/api", require("./routes/public"), require("./routes/extras"), require("./routes/stock"), require("./routes/accounts"), require("./routes/owner"));
 app.use("/api", (_req, res) => res.status(404).json({ error: "غير موجود" }));
 
 const page = file => (_req, res) => res.set("Referrer-Policy", gsi.length ? "no-referrer-when-downgrade" : "no-referrer").sendFile(path.join(config.ROOT, "public", file));

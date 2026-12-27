@@ -47,4 +47,8 @@ function businessDayStart(now = Date.now()) {
   return now >= start ? start : cairoToEpoch(addDays(today, -1), 360);
 }
 
-module.exports = { MINUTE, DAY, cairoToEpoch, cairoDate, addDays, weekday, isDate, openWindow, currentBusinessDate, businessDayStart };
+/** The business day a moment belongs to, and when a business day starts. */
+const businessDate = (now = Date.now()) => cairoDate(businessDayStart(now));
+const dayStart = date => cairoToEpoch(date, 360);
+
+module.exports = { MINUTE, DAY, cairoToEpoch, cairoDate, addDays, weekday, isDate, openWindow, currentBusinessDate, businessDayStart, businessDate, dayStart };

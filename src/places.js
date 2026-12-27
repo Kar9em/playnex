@@ -6,6 +6,8 @@ const CONSOLES = ["PS5", "PS4", "PS3", "Other"];
 const ROOM_FIELDS = "id,name,console_type,controllers,hourly_price,status";
 const PUBLIC_FIELDS = "p.id,p.name,p.type,p.logo,p.phone,p.secondary_phone,p.governorate,p.area,p.address,p.description,p.opening_hours,p.open_minute,p.close_minute,p.closed_days,p.booking_enabled,p.maps_url,p.social_url";
 
+// Which rooms are free right now is the owner's business, so visitors never get the status.
+const withoutStatus = ({ status: _status, ...room }) => room;
 const roomsOf = placeId => db.prepare(`SELECT ${ROOM_FIELDS} FROM rooms WHERE place_id=? ORDER BY id`).all(placeId);
 const photosOf = placeId => db.prepare("SELECT id,url FROM place_photos WHERE place_id=? ORDER BY id").all(placeId);
 
@@ -23,20 +25,19 @@ function listPlaces() {
   const rooms = new Map();
   for (const { place_id, ...room } of db.prepare(`SELECT place_id,${ROOM_FIELDS} FROM rooms ORDER BY id`).all()) {
     if (!rooms.has(place_id)) rooms.set(place_id, []);
-    rooms.get(place_id).push(room);
+    rooms.get(place_id).push(withoutStatus(room));
   }
   return db.prepare(`SELECT ${PUBLIC_FIELDS},${RATING} ${LISTED} ORDER BY p.id DESC`).all()
     .map(place => ({ ...present(place), rooms: rooms.get(place.id) || [] }));
 }
 
-const listedPlace = id => db.prepare(`SELECT ${PUBLIC_FIELDS},p.email AS owner_email,${RATING} ${LISTED} AND p.id=?`).get(Number(id));
+const listedPlace = id => db.prepare(`SELECT ${PUBLIC_FIELDS},${RATING} ${LISTED} AND p.id=?`).get(Number(id));
 
 function placeDetails(id) {
   const place = listedPlace(id);
   if (!place) return null;
-  const { owner_email, ...visible } = place;
   return {
-    ...present(visible), rooms: roomsOf(place.id), photos: photosOf(place.id),
+    ...present(place), rooms: roomsOf(place.id).map(withoutStatus), photos: photosOf(place.id),
     reviews: db.prepare("SELECT author,rating,comment,created_at FROM reviews WHERE place_id=? ORDER BY id DESC LIMIT 50").all(place.id)
   };
 }

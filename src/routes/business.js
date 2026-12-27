@@ -19,9 +19,10 @@ function decide(id, status, note) {
   if (status === "rejected") mail.notify(row.email, "تحديث طلب PLAYNEX", `لم تتم الموافقة على طلب ${row.name}.${note ? " السبب: " + note : ""} تقدر تعدّل بياناتك وتقدّم تاني.`);
 }
 
+const verifiedEmail = placeId => db.prepare("SELECT verified_email FROM places WHERE id=?").get(placeId)?.verified_email;
 router.get("/application", owner, (req, res) => {
   const row = db.prepare("SELECT business_email,phone,address,maps_url,social_url,description,status,admin_note,updated_at FROM business_applications WHERE place_id=?").get(req.session.placeId);
-  res.json({ application: row || null, verifiedEmail: req.session.verifiedBusinessEmail || null });
+  res.json({ application: row || null, verifiedEmail: verifiedEmail(req.session.placeId) || null });
 });
 router.post("/request-email-code", owner, limit("otp", 20, 3600000), wrap(async (req, res) => {
   const email = clean(req.body.email).toLowerCase();
@@ -31,7 +32,7 @@ router.post("/request-email-code", owner, limit("otp", 20, 3600000), wrap(async 
 router.post("/verify-email-code", owner, wrap((req, res) => {
   const email = clean(req.body.email).toLowerCase();
   checkCode(`business:${req.session.placeId}:`, email, clean(req.body.code));
-  req.session.verifiedBusinessEmail = email;
+  db.prepare("UPDATE places SET verified_email=? WHERE id=?").run(email, req.session.placeId);
   res.json({ success: true, message: "تم تأكيد البريد." });
 }));
 
@@ -58,7 +59,7 @@ router.post("/apply", owner, limit("apply", 10, 3600000), evidenceUpload, wrap((
   const email = clean(b.business_email).toLowerCase(), phone = normalizePhone(b.phone), address = clean(b.address).slice(0, 300);
   const maps = clean(b.maps_url), social = clean(b.social_url), description = clean(b.description).slice(0, 1200);
   if (!validEmail(email) || !validPhone(phone) || address.length < 5) fail(400, "اكتب بريد محل صحيح ورقم هاتف وعنواناً واضحاً.");
-  if (req.session.verifiedBusinessEmail !== email) fail(400, "أكد بريد المحل الأول بالرمز.");
+  if (verifiedEmail(id) !== email) fail(400, "أكد بريد المحل الأول بالرمز.");
   for (const link of [maps, social]) if (link && !validLink(link)) fail(400, "الروابط يجب أن تبدأ بـ https://");
   const old = db.prepare("SELECT id,status,evidence_json FROM business_applications WHERE place_id=?").get(id);
   if (old?.status === "approved") fail(409, "هذا المكان موثّق بالفعل.");

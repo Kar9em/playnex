@@ -17,9 +17,10 @@ router.post("/login", wrap(async (req, res) => {
   const row = db.prepare("SELECT * FROM admins WHERE lower(email)=?").get(email);
   if (!row || !await bcrypt.compare(String(req.body.password || ""), row.password_hash)) { u.loginFailed(key); fail(401, "بيانات الإدارة غير صحيحة"); }
   u.loginSucceeded(key);
-  await u.signIn(req, { adminId: row.id });
+  await u.signIn(req, u.adminIdentity(row.id));
   res.json({ success: true });
 }));
+router.post("/logout", (req, res) => u.signOut(req, res, ["adminId", "adminUntil"], () => res.json({ success: true })));
 
 router.use(admin);
 router.get("/overview", (_req, res) => res.json(db.prepare(`SELECT

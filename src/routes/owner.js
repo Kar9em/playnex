@@ -4,10 +4,12 @@ const db = require("../db");
 const { isDuplicate } = require("../sqlite");
 const { GOVERNORATES, CONSOLES, ROOM_FIELDS, ownerPlace } = require("../places");
 const { HOLDING } = require("../bookings");
-const { MINUTE, DAY, businessDayStart } = require("../time");
+const { MINUTE, DAY } = require("../time");
 const { sendCode, checkCode } = require("../codes");
-const { tellCustomer } = require("../notify");
+const { tellCustomer, ownerSeen } = require("../notify");
 const { logoUpload, photoUpload, saveImages, removeFile, UPLOAD_DIR } = require("../uploads");
+const { sell, takeBack, lowStock } = require("../stock");
+const { incomeSince } = require("../reports");
 const { endOwnerSessions } = require("../session-store");
 const u = require("../util");
 const { clean, fail, wrap, limit, owner } = u;
@@ -53,7 +55,7 @@ router.post("/owner/reset", limit("otp-check", 60, 3600000), wrap(async (req, re
   if (password.length < 8) fail(400, "كلمة المرور 8 أحرف على الأقل.");
   checkCode("reset:", email, clean(req.body.code));
   const place = db.prepare("SELECT id FROM places WHERE lower(email)=?").get(email) || fail(400, "الرمز منتهي أو غير موجود. اطلب رمزاً جديداً.");
-  db.prepare("UPDATE places SET password_hash=? WHERE id=?").run(await bcrypt.hash(password, 12), place.id);
+  db.prepare("UPDATE places SET password_hash=?,verified_email=? WHERE id=?").run(await bcrypt.hash(password, 12), email, place.id);
   endOwnerSessions(place.id);
   res.json({ success: true, message: "تم تغيير كلمة المرور. سجّل دخولك بيها." });
 }));
@@ -148,9 +150,9 @@ function bill(session, now = Date.now()) {
 const BOOKING_FIELDS = "id,code,room_id,room_name,customer_name,customer_phone,start_at,end_at,price,note,status";
 /** Everything the daily board shows, in one request that the page repeats. */
 router.get("/owner/board", owner, (req, res) => {
-  const place = req.session.placeId, now = Date.now(), day = businessDayStart(now);
+  const place = req.session.placeId, now = Date.now();
+  ownerSeen(place);
   const sessions = db.prepare("SELECT s.id,s.room_id,s.booking_id,s.hourly_price,s.planned_minutes,s.started_at,b.customer_name FROM play_sessions s LEFT JOIN bookings b ON b.id=s.booking_id WHERE s.place_id=? AND s.ended_at IS NULL").all(place);
-  const income = since => db.prepare("SELECT COALESCE(SUM(total),0) AS total,COALESCE(SUM(items_amount),0) AS items,COUNT(*) AS count FROM play_sessions WHERE place_id=? AND ended_at>=?").get(place, since);
   res.json({
     now,
     rooms: db.prepare(`SELECT ${ROOM_FIELDS} FROM rooms WHERE place_id=? ORDER BY id`).all(place).map(room => {
@@ -158,7 +160,7 @@ router.get("/owner/board", owner, (req, res) => {
       return { ...room, session: session ? { ...session, items: itemsOf(session.id) } : null };
     }),
     bookings: db.prepare(`SELECT ${BOOKING_FIELDS} FROM bookings WHERE place_id=? AND status IN ('pending','confirmed') AND end_at>? ORDER BY start_at LIMIT 200`).all(place, now - DAY),
-    today: income(day), week: income(day - 6 * DAY),
+    today: incomeSince(place, now, 1), week: incomeSince(place, now, 7), low_stock: lowStock(place),
     unread: db.prepare("SELECT COUNT(*) AS n FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE c.place_id=? AND m.sender_type='customer' AND m.read_at IS NULL").get(place).n
   });
 });
@@ -183,13 +185,19 @@ router.post("/rooms/:id/session", owner, wrap((req, res) => {
 const liveSession = req => db.prepare("SELECT * FROM play_sessions WHERE id=? AND place_id=? AND ended_at IS NULL").get(req.params.id, req.session.placeId) || fail(404, "الجلسة غير موجودة أو انتهت.");
 router.get("/sessions/:id/bill", owner, wrap((req, res) => res.json(bill(liveSession(req)))));
 router.post("/sessions/:id/items", owner, wrap((req, res) => {
-  const session = liveSession(req), name = clean(req.body.name).slice(0, 60), price = Number(req.body.price), qty = Number(req.body.qty || 1);
-  if (!name || clean(req.body.price) === "" || !(price >= 0 && price <= 100000) || !Number.isInteger(qty) || qty < 1 || qty > 100) fail(400, "اكتب اسم الطلب وسعره وعدده.");
-  db.prepare("INSERT INTO session_items(session_id,name,price,qty) VALUES(?,?,?,?)").run(session.id, name, price, qty);
+  const session = liveSession(req);
+  db.transaction(() => {
+    const line = sell(req.session.placeId, req.body);
+    db.prepare("INSERT INTO session_items(session_id,item_id,name,price,qty,unit_cost,stocked) VALUES(@sessionId,@item_id,@name,@price,@qty,@unit_cost,@stocked)").run({ sessionId: session.id, ...line });
+  })();
   res.status(201).json({ success: true });
 }));
 router.delete("/sessions/:id/items/:item", owner, wrap((req, res) => {
-  db.prepare("DELETE FROM session_items WHERE id=? AND session_id=?").run(req.params.item, liveSession(req).id);
+  const session = liveSession(req);
+  db.transaction(() => {
+    const line = db.prepare("DELETE FROM session_items WHERE id=? AND session_id=? RETURNING *").get(req.params.item, session.id);
+    if (line) takeBack(req.session.placeId, line);
+  })();
   res.json({ success: true });
 }));
 router.post("/sessions/:id/end", owner, wrap((req, res) => {
@@ -205,7 +213,6 @@ router.post("/sessions/:id/end", owner, wrap((req, res) => {
 }));
 
 const NEXT = { confirm: ["pending", "confirmed"], reject: ["pending", "rejected"], cancel: ["confirmed", "cancelled"], complete: ["confirmed", "completed"], no_show: ["confirmed", "no_show"] };
-const TOLD = { confirm: "اتأكد", reject: "اترفض", cancel: "اتلغى من المكان" };
 router.post("/owner/bookings/:id/:action", owner, wrap((req, res) => {
   const { action } = req.params, now = Date.now();
   const booking = db.prepare("SELECT * FROM bookings WHERE id=? AND place_id=?").get(req.params.id, req.session.placeId) || fail(404, "الحجز غير موجود.");
@@ -222,9 +229,10 @@ router.post("/owner/bookings/:id/:action", owner, wrap((req, res) => {
   if (action === "confirm" && booking.start_at <= now) fail(409, "ميعاد الحجز عدى.");
   if (["complete", "no_show"].includes(action) && booking.start_at > now) fail(409, "ميعاد الحجز لسه ما جاش.");
   db.prepare("UPDATE bookings SET status=? WHERE id=?").run(to, booking.id);
-  if (TOLD[action]) {
+  // The customer sees every answer in their account. Only losing a confirmed booking is worth an email.
+  if (action === "cancel") {
     const place = db.prepare("SELECT name FROM places WHERE id=?").get(booking.place_id);
-    tellCustomer(booking.customer_id, "تحديث حجزك على PLAYNEX", `حجزك في ${place.name} (${booking.room_name}، كود ${booking.code}) ${TOLD[action]}.`);
+    tellCustomer(booking.customer_id, "حجزك على PLAYNEX اتلغى", `حجزك في ${place.name} (${booking.room_name}، كود ${booking.code}) اتلغى من المكان.`);
   }
   res.json({ success: true });
 }));

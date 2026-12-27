@@ -83,6 +83,7 @@ test("owner registers, sets up and gets approved", async () => {
   assert.equal(listed.rooms[0].hourly_price, 40);
   assert.equal(listed.username, undefined);
   assert.equal(listed.owner_email, undefined);
+  for (const rooms of [listed.rooms, ok(await stranger("GET", `/api/places/${placeId}`)).rooms]) assert.ok(rooms.length && !("status" in rooms[0]), "only the owner sees which rooms are free");
 });
 
 test("uploads and links can't carry scripts, and a verified name is locked", async () => {
@@ -118,7 +119,7 @@ test("booking: slots, conflicts, limits, session, bill and review", async () => 
   assert.equal((await a("POST", "/api/customer/reviews", { placeId, rating: 5 })).status, 403);
   ok(await owner("POST", `/api/owner/bookings/${first.id}/start`));
   assert.equal((await owner("POST", `/api/rooms/${room.id}/session`, {})).status, 409);
-  assert.equal(ok(await stranger("GET", `/api/places/${placeId}`)).rooms[0].status, "occupied");
+  assert.equal(ok(await owner("GET", "/api/owner/board")).rooms[0].status, "occupied");
 
   const { session } = ok(await owner("GET", "/api/owner/board")).rooms[0];
   ok(await owner("POST", `/api/sessions/${session.id}/items`, { name: "شاي", price: 10, qty: 2 }), 201);
@@ -225,6 +226,113 @@ test("menu, tournaments and export", async () => {
   assert.match(csv, /"'=1\+1"/);
   assert.match(csv, /"75"$/);
   assert.equal((await stranger("GET", "/api/owner/export.csv")).status, 401);
+});
+
+test("accounts: stock, costs, counting and reports add up", async () => {
+  const shop = client(), other = client(), today = time.businessDate();
+  ok(await shop("POST", "/api/owner/register", { name: "Shop", type: "cafe", username: "shop", email: "shop@example.com", phone: "01000000021", password: "password-s" }), 201);
+  ok(await other("POST", "/api/owner/register", { name: "Nosy", type: "cafe", username: "nosy", email: "nosy@example.com", phone: "01000000022", password: "password-n" }), 201);
+  const add = async body => ok(await shop("POST", "/api/owner/menu", body), 201).id;
+  const item = async id => ok(await shop("GET", "/api/owner/menu")).find(i => i.id === id);
+  const cola = await add({ name: "كولا", price: 20, min_stock: 5 }), sugar = await add({ name: "سكر", for_sale: false, unit: "كيلو" });
+  assert.equal((await shop("POST", "/api/owner/menu", { name: "كولا", price: 5 })).status, 409);
+  const report = async (from = today, to = today) => ok(await shop("GET", `/api/owner/reports?from=${from}&to=${to}`));
+
+  // 10 at 10 and then 10 at 14 average 12.
+  ok(await shop("POST", "/api/owner/purchases", { item_id: cola, qty: 10, total: 100, supplier: "مورد" }), 201);
+  ok(await shop("POST", "/api/owner/purchases", { item_id: cola, qty: 10, total: 140 }), 201);
+  ok(await shop("POST", "/api/owner/purchases", { item_id: sugar, qty: 2.5, total: 75 }), 201);
+  assert.deepEqual([(await item(cola)).stock, (await item(cola)).cost], [20, 12]);
+
+  const lounge = ok(await shop("POST", "/api/rooms", { name: "ترابيزة", hourly_price: 60 }), 201);
+  ok(await shop("POST", `/api/rooms/${lounge.id}/session`, {}), 201);
+  const live = async () => ok(await shop("GET", "/api/owner/board")).rooms[0].session;
+  const { id } = await live();
+  ok(await shop("POST", `/api/sessions/${id}/items`, { item_id: cola, price: 20, qty: 3 }), 201);
+  ok(await shop("POST", `/api/sessions/${id}/items`, { name: "كولا", price: 20, qty: 1 }), 201);
+  assert.equal((await item(cola)).stock, 16, "a name typed by hand still finds the item");
+  ok(await shop("DELETE", `/api/sessions/${id}/items/${(await live()).items[1].id}`));
+  assert.equal((await item(cola)).stock, 17);
+  assert.equal((await other("POST", "/api/owner/sales", { item_id: cola, price: 1 })).status, 404);
+  assert.equal((await shop("POST", "/api/owner/sales", { item_id: sugar, price: 1 })).status, 400, "raw material");
+  assert.equal((await report()).total.revenue, 0, "an open session is not income yet");
+  db.prepare("UPDATE play_sessions SET started_at=? WHERE id=?").run(Date.now() - 60 * 60000 + 5000, id);
+  ok(await shop("POST", `/api/sessions/${id}/end`, { total: 110 }));
+
+  ok(await shop("POST", "/api/owner/sales", { item_id: cola, price: 20, qty: 2 }), 201);
+  ok(await shop("POST", "/api/owner/sales", { name: "شيبسي", price: 10, qty: 1 }), 201);
+  ok(await shop("POST", `/api/owner/menu/${cola}/take`, { kind: "waste", qty: 1 }));
+  assert.equal((await shop("POST", `/api/owner/menu/${cola}/take`, { kind: "waste", qty: 99 })).status, 409);
+  ok(await shop("POST", "/api/owner/counts", { lines: [{ id: cola, counted: 12 }, { id: sugar, counted: 2 }] }), 201);
+  assert.equal((await shop("POST", "/api/owner/counts", { lines: [{ id: cola, counted: "" }] })).status, 400);
+  ok(await shop("POST", "/api/owner/entries", { kind: "expense", category: "كهرباء", amount: 30 }), 201);
+  ok(await shop("POST", "/api/owner/entries", { kind: "income", category: "أخرى", amount: 15 }), 201);
+  ok(await shop("POST", "/api/owner/entries", { kind: "expense", category: "إيجار", amount: 500, date: time.addDays(today, -1) }), 201);
+  for (const bad of [{ kind: "x", category: "أخرى", amount: 1 }, { kind: "expense", category: "x", amount: 1 }, { kind: "expense", category: "أخرى", amount: 0 }, { kind: "expense", category: "أخرى", amount: 1, date: time.addDays(today, 1) }]) assert.equal((await shop("POST", "/api/owner/entries", bad)).status, 400);
+
+  const r = await report(), t = r.total;
+  assert.deepEqual([t.play, t.buffet, t.other, t.discounts, t.revenue], [60, 110, 15, 10, 175]);
+  assert.deepEqual([t.buffet_cost, t.waste, t.shortage, t.materials, t.expenses], [60, 12, 24, 15, 30]);
+  assert.deepEqual([t.profit, t.purchases, t.cash, r.uncosted], [34, 315, -170, 1]);
+  assert.deepEqual([r.items[0].name, r.items[0].qty, r.items[0].profit, r.stock_value], ["كولا", 5, 40, 204]);
+  assert.equal(ok(await shop("GET", "/api/owner/board")).today.total, t.revenue, "the board agrees with the report");
+  const week = await report(time.addDays(today, -6));
+  assert.deepEqual([week.days.length, week.days.at(-2).expenses, week.total.expenses], [7, 500, 530]);
+  assert.equal(week.days.reduce((n, d) => n + d.revenue, 0), week.total.revenue);
+  assert.equal((await shop("GET", `/api/owner/reports?from=${today}&to=2020-01-01`)).status, 400);
+
+  // Undoing a purchase takes back its quantity and its share of the cost.
+  const [bought] = ok(await shop("GET", "/api/owner/purchases")).filter(p => p.item_name === "سكر");
+  assert.equal((await other("DELETE", `/api/owner/purchases/${bought.id}`)).status, 404);
+  ok(await shop("DELETE", `/api/owner/purchases/${bought.id}`));
+  assert.equal((await item(sugar)).stock, -0.5);
+  ok(await shop("DELETE", `/api/owner/sales/${ok(await shop("GET", "/api/owner/sales")).find(s => s.name === "كولا").id}`));
+  assert.equal((await item(cola)).stock, 14);
+  ok(await shop("DELETE", `/api/owner/menu/${cola}`));
+  assert.equal((await report()).items[0].name, "كولا", "history outlives the item");
+  assert.equal(ok(await other("GET", `/api/owner/reports?from=${today}&to=${today}`)).total.revenue, 0);
+  for (const type of ["summary", "play", "sales", "costs", "stock"]) assert.match(ok(await shop("GET", `/api/owner/reports.csv?type=${type}&from=${today}&to=${today}`)), /^"/);
+  assert.equal((await stranger("GET", "/api/owner/reports")).status, 401);
+});
+
+test("the admin page and the site don't sign each other out, and sessions outlive a restart", async () => {
+  const both = client(), session = async () => ok(await both("GET", "/api/session"));
+  const enter = ["POST", "/api/admin/login", { email: "admin@example.com", password: "admin-test-pass" }];
+  const old = await both("POST", "/api/login", { username: "shop", password: "password-s" });
+  ok(await both(...enter));
+  assert.deepEqual(await session(), { role: "owner", admin: true });
+  ok(await both("GET", "/api/owner/board"));
+  ok(await both("POST", "/api/logout"));
+  assert.deepEqual(await session(), { role: null, admin: true });
+  ok(await both("POST", "/api/login", { username: "shop", password: "password-s" }));
+  ok(await both("POST", "/api/admin/logout"));
+  assert.deepEqual(await session(), { role: "owner", admin: false });
+
+  const store = new (require("../src/session-store").SqliteStore)(), sid = decodeURIComponent(old.cookie.split("=")[1]).slice(2).split(".")[0];
+  store.touch(sid, { cookie: {}, placeId: 1 });
+  store.get(sid, (_error, found) => assert.equal(found, null, "an ended session doesn't come back"));
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM web_sessions WHERE json_extract(sess,'$.placeId') IS NOT NULL").get().n > 0, true, "kept in the database, not in memory");
+});
+
+test("owners get few emails", () => {
+  const mail = require("../src/mail"), { tellOwner, ownerSeen } = require("../src/notify"), real = mail.notify, sent = [];
+  mail.notify = to => sent.push(to);
+  try {
+    const { id } = db.prepare("SELECT id FROM places WHERE username='shop'").get(), { id: fresh } = db.prepare("SELECT id FROM places WHERE username='nosy'").get();
+    ownerSeen(id);
+    tellOwner(id, "a", "b");
+    assert.equal(sent.length, 0, "the dashboard is open");
+    tellOwner(fresh, "a", "b"); tellOwner(fresh, "a", "b");
+    assert.deepEqual(sent, ["nosy@example.com"], "one email for a run of requests");
+  } finally { mail.notify = real; }
+});
+
+test("a business email is confirmed once, and signing in lasts", async () => {
+  const again = client();
+  const entered = await again("POST", "/api/login", { username: "arena", password: "password-new" });
+  assert.ok(new Date(/Expires=([^;]+)/.exec(entered.headers.get("set-cookie"))[1]) - Date.now() > 80 * time.DAY);
+  // The reset code earlier confirmed the account's own email, in another session.
+  assert.equal(ok(await again("GET", "/api/business/application")).verifiedEmail, "o@example.com");
 });
 
 test("a taken phone or username gives a clear answer", async () => {
