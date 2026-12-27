@@ -1,0 +1,370 @@
+let role = null;
+let meta = { governorates: [], consoles: [], googleClientId: "" };
+let cleanup = null; // stops the timers of the page being left
+
+const CONSOLE = type => type === "Other" ? "جهاز آخر" : type;
+const consoleHtml = type => `<bdi>${esc(CONSOLE(type))}</bdi>`; // keeps "PS5" and the number after it in reading order
+const logoHtml = p => `<div class="logo">${p.logo ? `<img src="${esc(p.logo)}" alt="">` : esc((p.name || "?").charAt(0))}</div>`;
+const freeCount = rooms => rooms.filter(r => r.status === "available").length;
+const lights = rooms => `<div class="lights" aria-hidden="true">${rooms.map(r => `<i class="${r.status}"></i>`).join("")}</div>`;
+const freeText = rooms => !rooms.length ? "لسه مفيش رومات" : freeCount(rooms) ? `${freeCount(rooms)} من ${rooms.length} رومات فاضية` : "كل الرومات مشغولة";
+const ratingText = p => p.review_count ? `<span class="num">★ ${p.rating}</span> <span class="muted small">(${p.review_count})</span>` : `<span class="muted small">لسه من غير تقييم</span>`;
+const minuteText = m => clock(Date.UTC(2026, 0, 1, 0, m) - 2 * 3600000); // January in Cairo is UTC+2
+const WEEKDAYS = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
+function hoursText(p) {
+  if (p.open_minute === null) return p.opening_hours || "";
+  const hours = p.open_minute === p.close_minute ? "مفتوح 24 ساعة" : `من ${minuteText(p.open_minute)} لـ ${minuteText(p.close_minute)}`;
+  const off = String(p.closed_days || "").split(",").filter(Boolean).map(d => WEEKDAYS[d]);
+  return hours + (off.length ? `، إجازة ${off.join(" و")}` : "") + (p.opening_hours ? `. ${p.opening_hours}` : "");
+}
+
+/* Navigation */
+function go(path, replace = false) {
+  history[replace ? "replaceState" : "pushState"](null, "", path);
+  scrollTo(0, 0);
+  return render();
+}
+document.addEventListener("click", event => {
+  const link = event.target.closest("a[data-go]");
+  if (!link || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  event.preventDefault();
+  go(link.getAttribute("href"));
+});
+addEventListener("popstate", () => render());
+
+function renderNav() {
+  $("#nav").innerHTML = role === "owner" ? `<a class="btn ghost" href="/dashboard" data-go>لوحة التحكم</a><button class="btn ghost" data-nav="logout">خروج</button>`
+    : role === "customer" ? `<a class="btn ghost" href="/account" data-go>حجوزاتي ورسايلي</a><button class="btn ghost" data-nav="logout">خروج</button>`
+    : `<button class="btn" data-nav="customer">دخول</button><button class="btn ghost" data-nav="owner">أصحاب الأماكن</button>`;
+}
+$("#nav").addEventListener("click", event => {
+  const button = event.target.closest("[data-nav]"), action = button?.dataset.nav;
+  if (action === "customer") customerLogin(() => location.pathname === "/" ? go("/account") : render());
+  if (action === "owner") ownerLogin();
+  if (action === "logout") run(button, async () => { await api("POST", "/api/logout"); role = null; await go("/"); });
+});
+
+async function render() {
+  cleanup?.(); cleanup = null;
+  renderNav();
+  const path = location.pathname, view = $("#view");
+  const place = /^\/place\/(\d+)$/.exec(path);
+  $("#back").hidden = path === "/";
+  view.innerHTML = `<p class="muted">جاري التحميل...</p>`;
+  try {
+    if (place) await placePage(view, place[1]);
+    else if (path === "/tournaments") await tournamentsPage(view);
+    else if (path === "/account") role === "customer" ? await accountPage(view) : go("/", true);
+    else if (path === "/dashboard") role === "owner" ? await dashboardPage(view) : go("/", true);
+    else await homePage(view);
+  } catch (error) {
+    if (error.status === 401) { role = null; return go("/", true); }
+    view.innerHTML = `<div class="empty"><p>${esc(error.message)}</p><p><a href="/" data-go>كل الأماكن</a></p></div>`;
+  }
+}
+
+/* Directory */
+const filters = { q: "", type: "", governorate: "", console: "", sort: "new", free: false };
+async function homePage(view) {
+  document.title = "PLAYNEX | احجز روم بلايستيشن";
+  let places = await api("GET", "/api/places");
+  const option = (value, label, key) => `<option value="${esc(value)}" ${filters[key] === value ? "selected" : ""}>${esc(label)}</option>`;
+  view.innerHTML = `
+    <section class="lead stack"><h1>شوف الرومات الفاضية واحجز <span>ميعادك</span></h1><p class="muted">أسعار وحالة الرومات في مراكز البلايستيشن والكافيهات قبل ما تنزل.</p></section>
+    <form class="stack" id="filters">
+      <div class="filters">
+        <input class="bare" type="search" name="q" placeholder="اسم المكان أو المنطقة" aria-label="اسم المكان أو المنطقة" value="${esc(filters.q)}">
+        <select class="bare" name="type" aria-label="نوع المكان">${option("", "كل الأنواع", "type")}${Object.entries(TYPES).map(([v, l]) => option(v, l, "type")).join("")}</select>
+        <select class="bare" name="governorate" aria-label="المحافظة">${option("", "كل المحافظات", "governorate")}${meta.governorates.map(g => option(g, g, "governorate")).join("")}</select>
+        <select class="bare" name="console" aria-label="الجهاز">${option("", "كل الأجهزة", "console")}${meta.consoles.map(c => option(c, CONSOLE(c), "console")).join("")}</select>
+        <select class="bare" name="sort" aria-label="الترتيب">${option("new", "الأحدث", "sort")}${option("price", "الأرخص", "sort")}${option("rating", "الأعلى تقييماً", "sort")}</select>
+      </div>
+      <div class="row between"><label class="check"><input type="checkbox" name="free" ${filters.free ? "checked" : ""}>فيه روم فاضية دلوقتي</label><span class="muted" id="count" role="status"></span></div>
+    </form>
+    <div class="grid" id="grid" style="margin-top:16px"></div>`;
+  const cheapest = p => p.rooms.length ? Math.min(...p.rooms.map(r => r.hourly_price)) : Infinity;
+  const draw = () => {
+    const words = filters.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const list = places.filter(p => {
+      const text = [p.name, p.governorate, p.area, p.address].join(" ").toLowerCase();
+      return words.every(w => text.includes(w)) && (!filters.type || p.type === filters.type) && (!filters.governorate || p.governorate === filters.governorate) &&
+        ((!filters.console && !filters.free) || p.rooms.some(r => (!filters.console || r.console_type === filters.console) && (!filters.free || (r.status === "available" && p.open_now !== false))));
+    });
+    if (filters.sort === "price") list.sort((a, b) => cheapest(a) - cheapest(b));
+    if (filters.sort === "rating") list.sort((a, b) => (b.rating || 0) - (a.rating || 0) || b.review_count - a.review_count);
+    $("#count").textContent = `عدد الأماكن: ${list.length}`;
+    $("#grid").innerHTML = list.map(p => `
+      <a class="panel card" href="/place/${p.id}" data-go>
+        <div class="who">${logoHtml(p)}<div><h3>${esc(p.name)}</h3><p class="muted small">${TYPES[p.type]}${p.area || p.governorate ? ` في ${esc([p.area, p.governorate].filter(Boolean).join("، "))}` : ""}</p></div></div>
+        <div>${lights(p.rooms)}<p class="small" style="margin-top:6px">${p.open_now === false ? `<span class="occupied">مقفول دلوقتي</span>` : freeText(p.rooms)}</p></div>
+        <div class="row between"><span>${p.rooms.length ? `من <strong class="num">${money(cheapest(p))}</strong> للساعة` : ""}</span><span>${ratingText(p)}</span></div>
+      </a>`).join("") || `<div class="empty wide">${places.length ? "مفيش مكان بالمواصفات دي. جرّب تشيل فلتر." : "لسه مفيش أماكن موثّقة على PLAYNEX."}</div>`;
+  };
+  const form = $("#filters");
+  form.oninput = () => { for (const key of Object.keys(filters)) filters[key] = key === "free" ? form.elements.free.checked : form.elements[key].value; draw(); };
+  form.onsubmit = event => event.preventDefault();
+  draw();
+  const timer = setInterval(() => { if (!document.hidden) api("GET", "/api/places").then(fresh => { places = fresh; draw(); }).catch(() => {}); }, 30000);
+  cleanup = () => clearInterval(timer);
+}
+
+/* Place and booking */
+async function placePage(view, id) {
+  const [p, menu, events] = await Promise.all([api("GET", `/api/places/${id}`), api("GET", `/api/places/${id}/menu`), api("GET", "/api/tournaments")]);
+  const here = events.filter(t => t.place_id === p.id);
+  document.title = `${p.name} | PLAYNEX`;
+  const phones = [p.phone, p.secondary_phone].filter(Boolean).map(n => `<a class="ltr" href="tel:${esc(n)}">${esc(n)}</a>`).join(" و ");
+  const info = [
+    [p.governorate, p.area, p.address].filter(Boolean).length && ["العنوان", esc([p.address, p.area, p.governorate].filter(Boolean).join("، ")) + (p.maps_url ? ` <a href="${esc(p.maps_url)}" target="_blank" rel="noopener">افتح الخريطة</a>` : "")],
+    hoursText(p) && ["المواعيد", esc(hoursText(p))], phones && ["التليفون", phones],
+    p.social_url && ["السوشيال", `<a href="${esc(p.social_url)}" target="_blank" rel="noopener">صفحة المكان</a>`]
+  ].filter(Boolean);
+  view.innerHTML = `<div class="stack">
+    <div class="row between">
+      <div class="who">${logoHtml(p)}<div><h1>${esc(p.name)}</h1><p>${TYPES[p.type]} <span class="verified">✓ موثّق</span> ${p.open_now === null ? "" : p.open_now ? `<span class="available small">مفتوح دلوقتي</span>` : `<span class="occupied small">مقفول دلوقتي</span>`}</p></div></div>
+      <div>${ratingText(p)}</div>
+    </div>
+    ${p.photos.length ? `<div class="photos" tabindex="0" aria-label="صور المكان">${p.photos.map((x, i) => `<img src="${esc(x.url)}" alt="${esc(p.name)}، صورة ${i + 1}" loading="lazy">`).join("")}</div>` : ""}
+    <div class="split">
+      <section class="panel stack" id="booking"></section>
+      <div class="stack">
+        <section class="panel stack"><h2>عن المكان</h2>${p.description ? `<p>${esc(p.description)}</p>` : ""}
+          <div class="lines">${info.map(([k, v]) => `<div><p class="muted small">${k}</p><p>${v}</p></div>`).join("")}</div>
+          ${role === "owner" ? "" : `<button class="btn ghost" id="message">ابعت رسالة للمكان</button>`}</section>
+        ${here.length ? `<section class="panel stack" id="events"><h2>البطولات الجاية</h2><div class="lines">${here.map(t => tournamentHtml(t)).join("")}</div></section>` : ""}
+        ${menu.length ? `<section class="panel stack"><h2>المنيو</h2><div class="lines">${menu.map(m => `<div class="row between"><span>${esc(m.name)}</span><span class="num">${money(m.price)}</span></div>`).join("")}</div></section>` : ""}
+        <section class="panel stack"><h2>التقييمات</h2><div class="lines">${p.reviews.map(r => `<div><p><strong>${esc(r.author)}</strong> <span class="num">★ ${r.rating}</span> <span class="muted small">${cairo({ day: "numeric", month: "long", year: "numeric" }).format(r.created_at)}</span></p>${r.comment ? `<p>${esc(r.comment)}</p>` : ""}</div>`).join("") || `<p class="muted">التقييم متاح للي حجز وزار المكان. كن أول واحد.</p>`}</div></section>
+      </div>
+    </div></div>`;
+  const message = $("#message");
+  if (message) message.onclick = () => asCustomer(() => run(message, async () => openChat((await api("POST", "/api/customer/conversations", { placeId: p.id })).id, "customer", p.name)));
+  if ($("#events")) $("#events").onclick = tournamentClicks;
+  await bookingPanel($("#booking"), p);
+}
+
+async function bookingPanel(box, p) {
+  const roomLine = r => `<div class="row between"><div><strong>${esc(r.name)}</strong><p class="muted small">${consoleHtml(r.console_type)}، ${r.controllers === 1 ? "دراع واحد" : r.controllers === 2 ? "دراعين" : r.controllers + " دراعات"}، <span class="${r.status}">${r.status === "available" ? "فاضية" : "مشغولة"} دلوقتي</span></p></div><span class="num">${money(r.hourly_price)} للساعة</span></div>`;
+  box.innerHTML = `<h2>الرومات</h2><div class="lines">${p.rooms.map(roomLine).join("") || `<p class="muted">المكان لسه ما ضافش رومات.</p>`}</div>`;
+  if (!p.rooms.length || role === "owner") return;
+  let days;
+  try { ({ days } = await api("GET", `/api/places/${p.id}/availability`)); }
+  catch (error) { box.insertAdjacentHTML("beforeend", `<p class="muted">${esc(error.message)}</p>`); return; }
+  const open = days.filter(d => d.open);
+  const state = { room: (p.rooms.find(r => r.status === "available") || p.rooms[0]).id, date: open[0]?.date, hours: 1, start: null };
+  const area = document.createElement("div");
+  area.className = "stack";
+  box.append(area);
+  const dayName = date => date === days[0].date && p.open_now ? "النهارده" : cairo({ weekday: "short", day: "numeric", month: "short" }).format(Date.parse(date + "T12:00:00Z"));
+  let request = 0;
+  async function draw() {
+    const mine = ++request;
+    const chip = (key, value, label) => `<button type="button" class="chip" data-key="${key}" data-value="${esc(value)}" aria-pressed="${String(state[key]) === String(value)}">${esc(label)}</button>`;
+    const { slots } = await api("GET", `/api/places/${p.id}/availability?room=${state.room}&date=${state.date}&hours=${state.hours}`);
+    if (mine !== request) return;
+    if (!slots.some(s => s.start === state.start && s.free)) state.start = null;
+    const room = p.rooms.find(r => r.id === state.room), scroll = $(".days", area)?.scrollLeft;
+    area.innerHTML = `<h2>احجز ميعاد</h2>
+      <div class="stack" style="gap:6px"><span class="muted small">الروم</span><div class="chips">${p.rooms.map(r => chip("room", r.id, r.name)).join("")}</div></div>
+      <div class="stack" style="gap:6px"><span class="muted small">اليوم</span><div class="chips days">${open.map(d => chip("date", d.date, dayName(d.date))).join("")}</div></div>
+      <div class="stack" style="gap:6px"><span class="muted small">المدة</span><div class="chips">${[[1, "ساعة"], [1.5, "ساعة ونص"], [2, "ساعتين"], [3, "3 ساعات"], [4, "4 ساعات"], [6, "6 ساعات"]].map(([h, l]) => chip("hours", h, l)).join("")}</div></div>
+      <div class="stack" style="gap:6px"><span class="muted small">بداية الحجز</span><div class="chips">${slots.map(s => s.free ? chip("start", s.start, clock(s.start)) : `<button type="button" class="chip" disabled>${clock(s.start)}</button>`).join("") || `<p class="muted">مفيش مواعيد فاضلة بالمدة دي في اليوم ده.</p>`}</div></div>
+      <div class="row between"><span class="price num">${money(room.hourly_price * state.hours)}</span><button class="btn" data-book ${state.start ? "" : "disabled"}>${state.start ? "كمّل الحجز" : "اختار ميعاد"}</button></div>
+      <p class="muted small">الدفع في المكان. الحجز بيتأكد لما المكان يوافق عليه.</p>`;
+    if (scroll !== undefined) $(".days", area).scrollLeft = scroll;
+  }
+  area.onclick = event => {
+    const chip = event.target.closest("[data-key]"), book = event.target.closest("[data-book]");
+    if (chip) {
+      state[chip.dataset.key] = chip.dataset.key === "date" ? chip.dataset.value : Number(chip.dataset.value);
+      const { key, value } = chip.dataset;
+      draw().then(() => $(`[data-key="${key}"][data-value="${value}"]`, area)?.focus()).catch(error => toast(error.message, true));
+    }
+    if (book) asCustomer(async () => {
+      const { customer } = await api("GET", "/api/customer/me");
+      openForm({
+        title: "تأكيد بيانات الحجز", text: `${p.rooms.find(r => r.id === state.room).name}، ${dayAndTime(state.start)}`, submit: "ابعت طلب الحجز",
+        fields: [...contactFields(customer), { name: "note", label: "ملاحظة للمكان (اختياري)", type: "textarea", required: false, wide: true, attrs: { maxlength: 300 } }],
+        onSubmit: async values => {
+          try { await api("POST", "/api/customer/bookings", { placeId: p.id, ...state, ...values }); }
+          catch (error) { if (error.status === 409) draw().catch(() => {}); throw error; }
+          toast("طلب الحجز وصل للمكان. هتلاقي حالته هنا.");
+          go("/account");
+        }
+      });
+    });
+  };
+  if (open.length) await draw(); else area.innerHTML = `<p class="muted">المكان مقفول في الأيام الجاية.</p>`;
+}
+
+/* Tournaments */
+const tournamentHtml = (t, showPlace = false) => `<div class="stack" style="gap:4px"><div class="row between"><h3>${esc(t.title)}</h3><span class="badge ${t.players < t.max_players ? "confirmed" : "cancelled"}">${t.players < t.max_players ? `${t.players} من ${t.max_players} لاعب` : "كملت"}</span></div>
+  <p><bdi>${esc(t.game)}</bdi>، ${dayAndTime(t.starts_at)}</p>${showPlace ? `<p><a href="/place/${t.place_id}" data-go>${esc(t.place_name)}</a> <span class="muted small">${esc([t.area, t.governorate].filter(Boolean).join("، "))}</span></p>` : ""}
+  <div class="row between"><span class="muted small">${t.fee ? `الاشتراك ${money(t.fee)}` : "الاشتراك مجاني"}${t.prize ? `، الجايزة: ${esc(t.prize)}` : ""}</span>
+  ${role === "owner" ? "" : t.joined ? `<button class="btn ghost slim" data-leave="${t.id}">إلغاء اشتراكي</button>` : t.players < t.max_players ? `<button class="btn slim" data-join="${t.id}" data-title="${esc(t.title)}">اشترك</button>` : ""}</div></div>`;
+async function tournamentsPage(view) {
+  document.title = "البطولات | PLAYNEX";
+  const list = await api("GET", "/api/tournaments");
+  view.innerHTML = `<section class="lead"><h1>البطولات الجاية</h1></section><div class="grid">${list.map(t => `<div class="panel">${tournamentHtml(t, true)}</div>`).join("") || `<div class="empty wide">لسه مفيش بطولات معلنة.</div>`}</div>`;
+  $(".grid", view).onclick = tournamentClicks;
+}
+function tournamentClicks(event) {
+  const join = event.target.closest("[data-join]"), leave = event.target.closest("[data-leave]");
+  if (leave) run(leave, async () => { await api("POST", `/api/tournaments/${leave.dataset.leave}/leave`); toast("اشتراكك اتلغى."); await render(); });
+  if (join) asCustomer(async () => {
+    const { customer } = await api("GET", "/api/customer/me");
+    openForm({
+      title: `اشترك في ${join.dataset.title}`, text: "الدفع في المكان.", submit: "تأكيد الاشتراك", fields: contactFields(customer),
+      onSubmit: async values => { await api("POST", `/api/tournaments/${join.dataset.join}/join`, values); toast("اشتراكك اتسجل."); await render(); }
+    });
+  });
+}
+const contactFields = c => [{ name: "name", label: "الاسم", value: c.name, attrs: { autocomplete: "name", minlength: 2 } }, { name: "phone", label: "رقم التليفون", type: "tel", value: c.phone, attrs: { autocomplete: "tel", dir: "ltr" } }];
+
+/* Customer sign-in */
+function asCustomer(next) {
+  if (role === "customer") return Promise.resolve(next()).catch(error => toast(error.message, true));
+  customerLogin(next);
+}
+function customerLogin(next) {
+  const signedIn = async () => { role = "customer"; renderNav(); await next(); };
+  const codeField = { name: "code", label: "الرمز (6 أرقام)", wide: true, attrs: { inputmode: "numeric", autocomplete: "one-time-code", maxlength: 6, pattern: "[0-9]{6}", dir: "ltr" } };
+  openForm({
+    title: "دخول", text: "هنبعتلك رمز على بريدك. من غير كلمة مرور.", submit: "ابعت الرمز",
+    html: meta.googleClientId ? `<div data-google style="min-height:44px"></div><p class="muted small">أو بالبريد الإلكتروني</p>` : "",
+    fields: [{ name: "contact", label: "البريد الإلكتروني", type: "email", wide: true, attrs: { autocomplete: "email", dir: "ltr" } }],
+    onSubmit: async ({ contact }) => {
+      const sent = await api("POST", "/api/customer/request-code", { contact });
+      openForm({
+        title: "اكتب الرمز", text: sent.devCode ? `${sent.message}: ${sent.devCode}` : sent.message, submit: "دخول", fields: [codeField],
+        onSubmit: async ({ code }) => { await api("POST", "/api/customer/verify-code", { contact, code }); await signedIn(); }
+      });
+    },
+    after: dialog => {
+      const slot = $("[data-google]", dialog);
+      if (slot) googleButton(slot, credential => run(null, async () => { await api("POST", "/api/customer/google", { credential }); dialog.close(); await signedIn(); }));
+    }
+  });
+}
+let googleScript, googleDone;
+function googleButton(slot, done) {
+  googleDone = done;
+  googleScript ||= new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://accounts.google.com/gsi/client";
+    script.onload = () => { google.accounts.id.initialize({ client_id: meta.googleClientId, callback: r => googleDone(r.credential) }); resolve(); };
+    script.onerror = () => { googleScript = null; reject(); };
+    document.head.append(script);
+  });
+  googleScript.then(() => google.accounts.id.renderButton(slot, { theme: "filled_blue", size: "large", text: "signin_with", locale: "ar", width: Math.min(400, slot.clientWidth) }),
+    () => { slot.textContent = "زر جوجل مش متاح دلوقتي. استخدم بريدك."; });
+}
+
+/* Customer account */
+const BOOKING = { pending: "مستني موافقة المكان", confirmed: "مؤكد", rejected: "المكان رفض الطلب", cancelled: "اتلغى", completed: "تم", no_show: "ما حضرتش" };
+async function accountPage(view) {
+  document.title = "حجوزاتي | PLAYNEX";
+  view.innerHTML = `<div class="split"><section class="panel stack"><h1>حجوزاتي</h1><div class="lines" id="bookings"></div></section><section class="panel stack"><h2>رسايلي</h2><div id="chats"></div></section></div>`;
+  let last = "";
+  async function refresh() {
+    const [bookings, chats] = await Promise.all([api("GET", "/api/customer/bookings"), api("GET", "/api/customer/conversations")]);
+    const now = JSON.stringify([bookings, chats]);
+    if (now === last || !$("#bookings")) return;
+    last = now;
+    $("#bookings").innerHTML = bookings.map(b => {
+      const missed = b.status === "pending" && b.start_at < Date.now();
+      return `<div class="stack" style="gap:4px"><div class="row between"><a href="/place/${b.place_id}" data-go><strong>${esc(b.place_name)}</strong></a><span class="badge ${missed ? "" : b.status}">${missed ? "المكان ما ردش" : BOOKING[b.status]}</span></div>
+      <p>${esc(b.room_name)}، ${dayAndTime(b.start_at)} لحد ${clock(b.end_at)}</p>
+      <div class="row between"><span class="muted small">كود <span class="ltr">${esc(b.code)}</span>، ${money(b.price)}</span>
+      ${["pending", "confirmed"].includes(b.status) && b.start_at > Date.now() ? `<button class="btn ghost slim" data-cancel="${b.id}">إلغاء الحجز</button>` : ""}${b.can_review ? `<button class="btn slim" data-review="${b.place_id}">قيّم المكان</button>` : ""}</div></div>`;
+    }).join("") || `<p class="muted">لسه ما حجزتش. <a href="/" data-go>شوف الأماكن</a></p>`;
+    $("#chats").innerHTML = threads(chats.map(c => ({ ...c, title: c.place_name })), "لسه مفيش رسايل.");
+  }
+  await refresh();
+  view.firstChild.onclick = event => {
+    const cancel = event.target.closest("[data-cancel]"), review = event.target.closest("[data-review]"), chat = event.target.closest("[data-chat]");
+    if (cancel) openForm({ title: "تلغي الحجز؟", text: "الميعاد هيرجع متاح لغيرك.", submit: "إلغاء الحجز", tone: "bad", onSubmit: async () => { await api("POST", `/api/customer/bookings/${cancel.dataset.cancel}/cancel`); await refresh(); } });
+    if (review) openForm({
+      title: "قيّم المكان", submit: "نشر التقييم",
+      fields: [{ name: "rating", label: "التقييم", wide: true, options: [[5, "★★★★★ ممتاز"], [4, "★★★★ كويس جداً"], [3, "★★★ كويس"], [2, "★★ ضعيف"], [1, "★ وحش"]] }, { name: "comment", label: "رأيك (اختياري)", type: "textarea", required: false, wide: true, attrs: { maxlength: 600 } }],
+      onSubmit: async values => { await api("POST", "/api/customer/reviews", { placeId: Number(review.dataset.review), ...values }); toast("تقييمك اتنشر."); await refresh(); }
+    });
+    if (chat) openChat(Number(chat.dataset.chat), "customer", chat.dataset.title, refresh);
+  };
+  const timer = setInterval(() => { if (!document.hidden) refresh().catch(() => {}); }, 15000);
+  cleanup = () => clearInterval(timer);
+}
+
+/* Chat, for both sides */
+const threads = (list, empty) => list.map(c => `<button class="thread" data-chat="${c.id}" data-title="${esc(c.title)}"><strong>${esc(c.title)}${c.unread ? `<span class="count">${c.unread}</span>` : ""}</strong><span class="muted small">${esc(c.last_message || "لسه مفيش رسايل")}</span></button>`).join("") || `<p class="muted">${empty}</p>`;
+async function openChat(id, side, title, onClose) {
+  const dialog = document.createElement("dialog");
+  dialog.innerHTML = `<div class="stack"><div class="row between"><h2>${esc(title)}</h2><button class="btn ghost slim" data-dismiss>قفل</button></div><div class="messages" aria-live="polite" tabindex="0"></div>
+    <form class="compose"><input class="bare" name="body" maxlength="2000" placeholder="اكتب رسالتك" aria-label="اكتب رسالتك" autocomplete="off" required><button class="btn">إرسال</button></form></div>`;
+  document.body.append(dialog);
+  const box = $(".messages", dialog), form = $("form", dialog);
+  let last = "";
+  async function refresh() {
+    const messages = await api("GET", `/api/chat/${id}/messages`), now = JSON.stringify(messages);
+    if (now === last) return;
+    const atEnd = !last || box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+    last = now;
+    box.innerHTML = messages.map(m => `<div class="message ${m.sender_type === side ? "mine" : ""}">${esc(m.body)}<small>${cairo({ day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).format(new Date(m.created_at.replace(" ", "T") + "Z"))}</small></div>`).join("") || `<p class="muted">ابدأ بأول رسالة.</p>`;
+    if (atEnd) box.scrollTop = box.scrollHeight;
+  }
+  const timer = setInterval(() => { if (!document.hidden) refresh().catch(() => {}); }, 2500);
+  dialog.addEventListener("close", () => { clearInterval(timer); dialog.remove(); onClose?.(); });
+  $("[data-dismiss]", dialog).onclick = () => dialog.close();
+  form.onsubmit = event => {
+    event.preventDefault();
+    const body = form.elements.body.value.trim();
+    if (body) run($(".btn", form), async () => { await api("POST", `/api/chat/${id}/messages`, { body }); form.elements.body.value = ""; await refresh(); box.scrollTop = box.scrollHeight; });
+  };
+  dialog.showModal();
+  form.elements.body.focus();
+  await refresh().catch(error => toast(error.message, true));
+}
+
+/* Owner sign-in */
+const newPassword = { name: "password", label: "كلمة المرور (8 أحرف على الأقل)", type: "password", attrs: { minlength: 8, autocomplete: "new-password", dir: "ltr" } };
+const ownerIn = async () => { role = "owner"; dashboardTab = "today"; await go("/dashboard"); };
+function ownerLogin() {
+  openForm({
+    title: "دخول أصحاب الأماكن", submit: "دخول",
+    fields: [{ name: "username", label: "اسم المستخدم أو البريد أو التليفون", wide: true, attrs: { autocomplete: "username", dir: "ltr" } }, { name: "password", label: "كلمة المرور", type: "password", wide: true, attrs: { autocomplete: "current-password", dir: "ltr" } }],
+    html: `<div class="row between"><button type="button" class="link" data-register>سجّل مكان جديد</button><button type="button" class="link" data-forgot>نسيت كلمة المرور</button></div>`,
+    onSubmit: async values => { await api("POST", "/api/login", values); await ownerIn(); },
+    after: dialog => {
+      $("[name=username]", dialog).focus();
+      $("[data-register]", dialog).onclick = () => { dialog.close(); ownerRegister(); };
+      $("[data-forgot]", dialog).onclick = () => { dialog.close(); ownerForgot(); };
+    }
+  });
+}
+function ownerRegister() {
+  openForm({
+    title: "سجّل مكانك على PLAYNEX", text: "بعد التسجيل ضيف الرومات والأسعار والمواعيد، وقدّم طلب التوثيق عشان تظهر للعملاء.", submit: "إنشاء الحساب",
+    fields: [{ name: "name", label: "اسم المكان", attrs: { minlength: 2 } }, { name: "type", label: "نوع المكان", options: Object.entries(TYPES) }, { name: "username", label: "اسم المستخدم", attrs: { minlength: 3, autocomplete: "username", dir: "ltr" } },
+      { name: "email", label: "البريد الإلكتروني", type: "email", attrs: { autocomplete: "email", dir: "ltr" } }, { name: "phone", label: "رقم التليفون", type: "tel", attrs: { autocomplete: "tel", dir: "ltr" } }, newPassword],
+    onSubmit: async values => { await api("POST", "/api/owner/register", values); await ownerIn(); }
+  });
+}
+function ownerForgot() {
+  openForm({
+    title: "نسيت كلمة المرور", submit: "ابعت الرمز", fields: [{ name: "email", label: "بريد حساب المكان", type: "email", wide: true, attrs: { autocomplete: "email", dir: "ltr" } }],
+    onSubmit: async ({ email }) => {
+      const sent = await api("POST", "/api/owner/forgot", { email });
+      openForm({
+        title: "كلمة مرور جديدة", text: sent.devCode ? `وضع تجريبي: ${sent.devCode}` : sent.message, submit: "تغيير كلمة المرور",
+        fields: [{ name: "code", label: "الرمز (6 أرقام)", attrs: { inputmode: "numeric", autocomplete: "one-time-code", maxlength: 6, dir: "ltr" } }, newPassword],
+        onSubmit: async values => { toast((await api("POST", "/api/owner/reset", { email, ...values })).message); ownerLogin(); }
+      });
+    }
+  });
+}
+
+addEventListener("DOMContentLoaded", async () => {
+  const [session, options] = await Promise.all([api("GET", "/api/session").catch(() => ({})), api("GET", "/api/meta").catch(() => meta)]);
+  role = session.role === "admin" ? null : session.role;
+  meta = options;
+  render();
+});
