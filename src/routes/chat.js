@@ -19,6 +19,7 @@ router.get("/:id/messages", wrap((req, res) => {
 }));
 router.post("/:id/messages", limit("chat", 40, 60000), wrap((req, res) => {
   const conversation = open(req);
+  res.locals.placeId = conversation.place_id;
   const body = clean(req.body.body);
   if (!body || body.length > 2000) fail(400, "اكتب رسالة من 1 إلى 2000 حرف.");
   const sender = req.session.customerId ? "customer" : "owner";

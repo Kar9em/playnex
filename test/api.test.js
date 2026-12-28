@@ -397,6 +397,37 @@ test("search engines get readable pages, a sitemap and nothing private", async (
   ok(await admin("PUT", `/api/admin/places/${placeId}`, { suspended: false }));
 });
 
+test("open pages hear about changes that concern them, and only those", async () => {
+  const listen = async (watch, cookie = "") => {
+    const abort = new AbortController(), res = await realFetch(`${base}/api/live?watch=${watch}`, { headers: { cookie }, signal: abort.signal });
+    assert.match(res.headers.get("content-type"), /event-stream/);
+    const seen = { text: "", stop: () => abort.abort() };
+    (async () => { try { for await (const part of res.body) seen.text += Buffer.from(part); } catch { /* Stopped. */ } })();
+    return seen;
+  };
+  const heard = async seen => { await new Promise(done => setTimeout(done, 60)); const n = seen.text.split("data: changed").length - 1; seen.text = ""; return n; };
+  const other = client();
+  ok(await other("POST", "/api/owner/register", { name: "Quiet", type: "cafe", username: "quiet", email: "quiet@example.com", phone: "01000000077", password: "password-1" }), 201);
+  const fan = await customer("live@example.com");
+  const cookieOf = async call => (await call("GET", "/api/session")).cookie;
+  const page = await listen(placeId), elsewhere = await listen(placeId + 1000), mine = await listen("mine", await cookieOf(owner)), quiet = await listen("mine", await cookieOf(other)), hers = await listen("mine", await cookieOf(fan));
+  const all = [page, elsewhere, mine, quiet, hers];
+  try {
+    await new Promise(done => setTimeout(done, 60));
+    assert.match(page.text, /event: build\ndata: [a-f0-9]{12}/);
+    ok(await fan("POST", "/api/customer/reviews", { placeId, name: "Mona", rating: 5 }), 201);
+    assert.deepEqual(await Promise.all(all.map(heard)), [1, 0, 1, 0, 0]);
+    // A chat reaches both sides and no public page.
+    const { id } = ok(await fan("POST", "/api/customer/conversations", { placeId }));
+    await Promise.all(all.map(heard));
+    ok(await fan("POST", `/api/chat/${id}/messages`, { body: "hi" }), 201);
+    assert.deepEqual(await Promise.all(all.map(heard)), [0, 0, 1, 0, 1]);
+    // A refused write is not announced.
+    assert.equal((await fan("POST", "/api/customer/reviews", { placeId, name: "Mona", rating: 9 })).status, 400);
+    assert.deepEqual(await Promise.all(all.map(heard)), [0, 0, 0, 0, 0]);
+  } finally { all.forEach(s => s.stop()); }
+});
+
 test("admin can hide and delete a place", async () => {
   ok(await admin("PUT", `/api/admin/places/${placeId}`, { suspended: true }));
   assert.equal((await stranger("GET", `/api/places/${placeId}`)).status, 404);

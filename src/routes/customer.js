@@ -69,6 +69,7 @@ router.post("/bookings/:id/cancel", wrap((req, res) => {
   const result = db.prepare("UPDATE bookings SET status='cancelled' WHERE id=? AND customer_id=? AND status IN ('pending','confirmed') AND start_at>?").run(req.params.id, req.session.customerId, Date.now());
   if (!result.changes) fail(409, "الحجز ده ما ينفعش يتلغي دلوقتي.");
   const row = db.prepare("SELECT b.*,p.name FROM bookings b JOIN places p ON p.id=b.place_id WHERE b.id=?").get(req.params.id);
+  res.locals.placeId = row.place_id;
   tellOwner(row.place_id, "إلغاء حجز على PLAYNEX", `العميل ${row.customer_name} لغى حجز ${row.room_name} في ${row.name} (كود ${row.code}).`);
   res.json({ success: true });
 }));

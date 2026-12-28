@@ -24,13 +24,14 @@ const join = db.transaction((id, customerId, name, phone) => {
 router.post("/tournaments/:id/join", customer, limit("booking", 30, 3600000), wrap((req, res) => {
   const name = clean(req.body.name).slice(0, 60), phone = normalizePhone(req.body.phone);
   if (name.length < 2 || !validPhone(phone)) fail(400, "اكتب اسمك ورقم تليفون صحيح.");
-  join.immediate(Number(req.params.id), req.session.customerId, name, phone);
+  res.locals.placeId = join.immediate(Number(req.params.id), req.session.customerId, name, phone).place_id;
   db.prepare("UPDATE customers SET name=?,phone=? WHERE id=?").run(name, phone, req.session.customerId);
   res.status(201).json({ success: true });
 }));
 router.post("/tournaments/:id/leave", customer, wrap((req, res) => {
   const result = db.prepare("DELETE FROM tournament_players WHERE tournament_id=? AND customer_id=? AND tournament_id IN (SELECT id FROM tournaments WHERE starts_at>?)").run(req.params.id, req.session.customerId, Date.now());
   if (!result.changes) fail(409, "ما ينفعش تلغي اشتراكك دلوقتي.");
+  res.locals.placeId = db.prepare("SELECT place_id FROM tournaments WHERE id=?").get(req.params.id).place_id;
   res.json({ success: true });
 }));
 

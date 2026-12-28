@@ -64,6 +64,73 @@ function keepDraft(form, key) {
   return () => visit.set(name, null);
 }
 
+/** Changes only the parts of box that differ from html, so scrolling, focus, open sections and typing stay as they are.
+ *  Changed buttons are replaced, never edited, because one may be waiting for its own request. */
+function morph(box, html) {
+  const next = document.createElement("template");
+  next.innerHTML = html;
+  morphChildren(box, next.content);
+}
+const ROW_KEYS = ["id", "room", "place", "booking", "stock", "edit", "chat"];
+const nodeKey = n => n.nodeType === 1 ? [n.nodeName, n.id, n.classList[0], ...ROW_KEYS.map(k => n.dataset[k])].join("|") : n.nodeName;
+function morphChildren(from, to) {
+  let old = from.firstChild;
+  for (const fresh of [...to.childNodes]) {
+    const key = nodeKey(fresh);
+    let match = old;
+    while (match && nodeKey(match) !== key) match = match.nextSibling;
+    if (!match) { from.insertBefore(fresh, old); continue; }
+    while (old !== match) { const gone = old; old = old.nextSibling; gone.remove(); }
+    old = match.nextSibling;
+    if (match.isEqualNode(fresh) || match.dataset?.keep !== undefined) continue;
+    if (match.nodeType !== 1) match.nodeValue = fresh.nodeValue;
+    else if (match.nodeName === "BUTTON") match.replaceWith(fresh);
+    else {
+      for (const { name } of [...match.attributes]) if (!fresh.hasAttribute(name) && !(name === "open" && match.nodeName === "DETAILS")) match.removeAttribute(name);
+      for (const { name, value } of fresh.attributes) if (match.getAttribute(name) !== value) match.setAttribute(name, value);
+      morphChildren(match, fresh);
+    }
+  }
+  while (old) { const gone = old; old = old.nextSibling; gone.remove(); }
+}
+
+/** Runs refresh as soon as the server says something changed, when the page is looked at again, and every 30 seconds
+ *  for what only time changes or in case the connection is down. Returns what stops it. See src/live.js for watch. */
+let pageBuild = null, newBuild = false;
+function stayLive(watch, refresh) {
+  let source = null, soon = null, busy = false, again = false, stopped = false, last = 0;
+  // The page's own files changed: load them, but never over an open dialog, typing or a chosen file.
+  const update = () => {
+    const writing = document.querySelector("dialog[open]") || document.activeElement?.matches("input,textarea,select") ||
+      [...document.querySelectorAll("textarea")].some(t => t.value !== t.defaultValue) || [...document.querySelectorAll("input[type=file]")].some(i => i.files.length);
+    if (newBuild && !writing) location.reload();
+  };
+  const now = async () => {
+    soon = null;
+    if (stopped || document.hidden) return;
+    if (busy) { again = true; return; }
+    busy = true; last = Date.now();
+    try { await refresh(); } catch { /* The next signal tries again. */ }
+    busy = false;
+    if (again) { again = false; ask(); }
+  };
+  const ask = () => { if (!stopped) soon ||= setTimeout(now, Math.max(150, last + 1000 - Date.now())); }; // at most one a second
+  const connect = () => {
+    if (source && source.readyState !== EventSource.CLOSED) return;
+    source = new EventSource(`/api/live?watch=${watch}`);
+    let opened = false;
+    source.onopen = () => { if (opened) ask(); opened = true; }; // something may have changed while it was down
+    source.onmessage = ask;
+    source.addEventListener("build", ({ data }) => { pageBuild ||= data; newBuild = data !== pageBuild; update(); });
+  };
+  // A hidden page holds no connection, which also lets the server rest.
+  const seen = () => { if (document.hidden) { source?.close(); source = null; } else { connect(); ask(); } };
+  document.addEventListener("visibilitychange", seen);
+  const timer = setInterval(() => { if (!document.hidden) { connect(); ask(); update(); } }, 30000);
+  if (!document.hidden) connect();
+  return () => { stopped = true; source?.close(); clearInterval(timer); clearTimeout(soon); document.removeEventListener("visibilitychange", seen); };
+}
+
 let toastTimer;
 function toast(message, bad = false) {
   let box = $("#toast");

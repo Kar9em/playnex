@@ -7,6 +7,7 @@ const config = require("./config");
 const google = require("./google");
 const { SqliteStore, MAX_AGE } = require("./session-store");
 const seo = require("./seo");
+const live = require("./live");
 const { limit, signOut, HttpError } = require("./util");
 
 const app = express();
@@ -32,6 +33,8 @@ app.use("/api", limit("api", 600, 60000), express.json({ limit: "200kb" }), sess
   name: "playnex.sid", store: new SqliteStore(), secret: config.sessionSecret, resave: false, saveUninitialized: false, rolling: true,
   cookie: { httpOnly: true, sameSite: "lax", secure: config.production, maxAge: MAX_AGE }
 }));
+app.use("/api", live.announce);
+app.get("/api/live", live.stream);
 // data_since shows from outside whether the data outlives a restart.
 const started = new Date().toISOString();
 app.get("/api/health", (_req, res) => res.json({ version: require("../package.json").version, started_at: started, data_since: fs.statSync(path.join(config.DATA_DIR, "playstation.db")).birthtime }));

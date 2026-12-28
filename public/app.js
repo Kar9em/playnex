@@ -93,24 +93,51 @@ async function homePage(view) {
     if (filters.sort === "price") list.sort((a, b) => cheapest(a) - cheapest(b));
     if (filters.sort === "rating") list.sort((a, b) => (b.rating || 0) - (a.rating || 0) || b.review_count - a.review_count);
     $("#count").textContent = `عدد الأماكن: ${list.length}`;
-    $("#grid").innerHTML = list.map(p => `
+    morph($("#grid"), list.map(p => `
       <a class="panel card" href="/place/${p.id}" data-go>
         <div class="who">${logoHtml(p)}<div><h3>${esc(p.name)}</h3><p class="muted small">${TYPES[p.type]}${p.area || p.governorate ? ` في ${esc([p.area, p.governorate].filter(Boolean).join("، "))}` : ""}</p></div></div>
         <p class="small">${[p.rooms.length ? devices(p.rooms) : "لسه مفيش رومات", p.open_now === null ? "" : p.open_now ? `<span class="available">مفتوح دلوقتي</span>` : `<span class="occupied">مقفول دلوقتي</span>`].filter(Boolean).join("، ")}</p>
         <div class="row between"><span>${p.rooms.length ? `من <strong class="num">${money(cheapest(p))}</strong> للساعة` : ""}</span><span>${ratingText(p)}</span></div>
-      </a>`).join("") || `<div class="empty wide">${places.length ? "مفيش مكان بالمواصفات دي. جرّب تشيل فلتر." : "لسه مفيش أماكن موثّقة على PLAYNEX."}</div>`;
+      </a>`).join("") || `<div class="empty wide">${places.length ? "مفيش مكان بالمواصفات دي. جرّب تشيل فلتر." : "لسه مفيش أماكن موثّقة على PLAYNEX."}</div>`);
   };
   const form = $("#filters");
   form.oninput = () => { for (const key of Object.keys(filters)) filters[key] = form.elements[key].value; visit.set("filters", filters); draw(); };
   form.onsubmit = event => event.preventDefault();
   draw();
-  const timer = setInterval(() => { if (!document.hidden) api("GET", "/api/places").then(fresh => { places = fresh; draw(); }).catch(() => {}); }, 30000);
-  cleanup = () => clearInterval(timer);
+  cleanup = stayLive("public", async () => { const fresh = await api("GET", "/api/places"); if (form.isConnected) { places = fresh; draw(); } });
 }
 
 /* Place and booking */
 async function placePage(view, id) {
-  const [p, menu, events] = await Promise.all([api("GET", `/api/places/${id}`), api("GET", `/api/places/${id}/menu`), api("GET", "/api/tournaments")]);
+  const load = () => Promise.all([api("GET", `/api/places/${id}`), api("GET", `/api/places/${id}/menu`), api("GET", "/api/tournaments")]);
+  let data = await load(), booking;
+  view.innerHTML = placeHtml(...data);
+  const page = view.firstChild;
+  async function drawBooking() {
+    const section = $("#booking", page).cloneNode();
+    booking = await bookingPanel(section, data[0]);
+    $("#booking", page).replaceWith(section);
+  }
+  async function refresh() {
+    let fresh;
+    try { fresh = await load(); } catch (error) { if (error.status === 404 && page.isConnected) await render(); return; }
+    if (!page.isConnected) return;
+    const bookable = ([p]) => JSON.stringify([p.rooms, p.booking_enabled, p.open_minute, p.close_minute, p.closed_days, p.open_now]);
+    const same = bookable(fresh) === bookable(data);
+    data = fresh;
+    morph(view, placeHtml(...data));
+    if (same) await booking?.(); else await drawBooking();
+  }
+  page.onclick = event => {
+    const message = event.target.closest("#message");
+    if (message) asCustomer(() => run(message, async () => openChat((await api("POST", "/api/customer/conversations", { placeId: data[0].id })).id, "customer", data[0].name)));
+    else if (event.target.closest("#rate")) asCustomer(() => rateForm(data[0].id, refresh));
+    else if (event.target.closest("#events")) tournamentClicks(event);
+  };
+  await drawBooking();
+  if (page.isConnected) cleanup = stayLive(id, refresh);
+}
+function placeHtml(p, menu, events) {
   const here = events.filter(t => t.place_id === p.id);
   document.title = `${p.name}، ${TYPES[p.type]}${p.area || p.governorate ? ` في ${[p.area, p.governorate].filter(Boolean).join("، ")}` : ""} | PLAYNEX`; // same as seo.js
   const phones = [p.phone, p.secondary_phone].filter(Boolean).map(n => `<a class="ltr" href="tel:${esc(n)}">${esc(n)}</a>`).join(" و ");
@@ -119,14 +146,14 @@ async function placePage(view, id) {
     hoursText(p) && ["المواعيد", esc(hoursText(p))], phones && ["التليفون", phones],
     p.social_url && ["السوشيال", `<a href="${esc(p.social_url)}" target="_blank" rel="noopener">صفحة المكان</a>`]
   ].filter(Boolean);
-  view.innerHTML = `<div class="stack">
+  return `<div class="stack">
     <div class="row between">
       <div class="who">${logoHtml(p)}<div><h1>${esc(p.name)}</h1><p>${TYPES[p.type]} <span class="verified">✓ موثّق</span> ${p.open_now === null ? "" : p.open_now ? `<span class="available small">مفتوح دلوقتي</span>` : `<span class="occupied small">مقفول دلوقتي</span>`}</p></div></div>
       <div>${ratingText(p)}</div>
     </div>
     ${p.photos.length ? `<div class="photos" tabindex="0" aria-label="صور المكان">${p.photos.map((x, i) => `<img src="${esc(x.url)}" alt="${esc(p.name)}، صورة ${i + 1}" loading="lazy">`).join("")}</div>` : ""}
     <div class="split">
-      <section class="panel stack" id="booking"></section>
+      <section class="panel stack" id="booking" data-keep></section>
       <div class="stack">
         <section class="panel stack"><h2>عن المكان</h2>${p.description ? `<p>${esc(p.description)}</p>` : ""}
           <div class="lines">${info.map(([k, v]) => `<div><p class="muted small">${k}</p><p>${v}</p></div>`).join("")}</div>
@@ -136,13 +163,9 @@ async function placePage(view, id) {
         <section class="panel stack"><div class="row between"><h2>التقييمات</h2>${role === "owner" ? "" : `<button class="btn ghost slim" id="rate">قيّم المكان</button>`}</div><div class="lines">${p.reviews.map(r => `<div><p><strong>${esc(r.author)}</strong> <span class="num">★ ${r.rating}</span> ${r.visited ? `<span class="verified">✓ زيارة مؤكدة</span> ` : ""}<span class="muted small">${cairo({ day: "numeric", month: "long", year: "numeric" }).format(r.created_at)}</span></p>${r.comment ? `<p>${esc(r.comment)}</p>` : ""}</div>`).join("") || `<p class="muted">لسه مفيش تقييمات. كن أول واحد.</p>`}</div></section>
       </div>
     </div></div>`;
-  const message = $("#message");
-  if (message) message.onclick = () => asCustomer(() => run(message, async () => openChat((await api("POST", "/api/customer/conversations", { placeId: p.id })).id, "customer", p.name)));
-  if ($("#rate")) $("#rate").onclick = () => asCustomer(() => rateForm(p.id, render));
-  if ($("#events")) $("#events").onclick = tournamentClicks;
-  await bookingPanel($("#booking"), p);
 }
 
+/** Fills box and returns what updates the free times, or nothing when the place can't be booked here. */
 async function bookingPanel(box, p) {
   const roomLine = r => `<div class="row between"><div><strong>${esc(r.name)}</strong><p class="muted small">${consoleHtml(r.console_type)}، ${r.controllers === 1 ? "دراع واحد" : r.controllers === 2 ? "دراعين" : r.controllers + " دراعات"}</p></div><span class="num">${money(r.hourly_price)} للساعة</span></div>`;
   box.innerHTML = `<h2>الرومات</h2><div class="lines">${p.rooms.map(roomLine).join("") || `<p class="muted">المكان لسه ما ضافش رومات.</p>`}</div>`;
@@ -164,15 +187,14 @@ async function bookingPanel(box, p) {
     const { slots } = await api("GET", `/api/places/${p.id}/availability?room=${state.room}&date=${state.date}&hours=${state.hours}`);
     if (mine !== request) return;
     if (!slots.some(s => s.start === state.start && s.free)) state.start = null;
-    const room = p.rooms.find(r => r.id === state.room), scroll = $(".days", area)?.scrollLeft;
-    area.innerHTML = `<h2>احجز ميعاد</h2>
+    const room = p.rooms.find(r => r.id === state.room);
+    morph(area, `<h2>احجز ميعاد</h2>
       <div class="stack" style="gap:6px"><span class="muted small">الروم</span><div class="chips">${p.rooms.map(r => chip("room", r.id, r.name)).join("")}</div></div>
       <div class="stack" style="gap:6px"><span class="muted small">اليوم</span><div class="chips days">${open.map(d => chip("date", d.date, dayName(d.date))).join("")}</div></div>
       <div class="stack" style="gap:6px"><span class="muted small">المدة</span><div class="chips">${[[1, "ساعة"], [1.5, "ساعة ونص"], [2, "ساعتين"], [3, "3 ساعات"], [4, "4 ساعات"], [6, "6 ساعات"]].map(([h, l]) => chip("hours", h, l)).join("")}</div></div>
       <div class="stack" style="gap:6px"><span class="muted small">بداية الحجز</span><div class="chips">${slots.map(s => s.free ? chip("start", s.start, clock(s.start)) : `<button type="button" class="chip" disabled>${clock(s.start)}</button>`).join("") || `<p class="muted">مفيش مواعيد فاضلة بالمدة دي في اليوم ده.</p>`}</div></div>
       <div class="row between"><span class="price num">${money(room.hourly_price * state.hours)}</span><button class="btn" data-book ${state.start ? "" : "disabled"}>${state.start ? "كمّل الحجز" : "اختار ميعاد"}</button></div>
-      <p class="muted small">الدفع في المكان. الحجز بيتأكد لما المكان يوافق عليه.</p>`;
-    if (scroll !== undefined) $(".days", area).scrollLeft = scroll;
+      <p class="muted small">الدفع في المكان. الحجز بيتأكد لما المكان يوافق عليه.</p>`);
   }
   area.onclick = event => {
     const chip = event.target.closest("[data-key]"), book = event.target.closest("[data-book]");
@@ -182,13 +204,14 @@ async function bookingPanel(box, p) {
       visit.set("pick-" + p.id, state);
       draw().then(() => $(`[data-key="${key}"][data-value="${value}"]`, area)?.focus()).catch(error => toast(error.message, true));
     }
+    const pick = { ...state }; // the page may update itself behind the form
     if (book) asCustomer(async () => {
       const { customer } = await api("GET", "/api/customer/me");
       openForm({
-        title: "تأكيد بيانات الحجز", text: `${p.rooms.find(r => r.id === state.room).name}، ${dayAndTime(state.start)}`, submit: "ابعت طلب الحجز",
+        title: "تأكيد بيانات الحجز", text: `${p.rooms.find(r => r.id === pick.room).name}، ${dayAndTime(pick.start)}`, submit: "ابعت طلب الحجز",
         fields: [...contactFields(customer), { name: "note", label: "ملاحظة للمكان (اختياري)", type: "textarea", required: false, wide: true, attrs: { maxlength: 300 } }],
         onSubmit: async values => {
-          try { await api("POST", "/api/customer/bookings", { placeId: p.id, ...state, ...values }); }
+          try { await api("POST", "/api/customer/bookings", { placeId: p.id, ...pick, ...values }); }
           catch (error) { if (error.status === 409) draw().catch(() => {}); throw error; }
           toast("طلب الحجز وصل للمكان. هتلاقي حالته هنا.");
           go("/account");
@@ -196,7 +219,13 @@ async function bookingPanel(box, p) {
       });
     });
   };
-  if (open.length) await draw(); else area.innerHTML = `<p class="muted">المكان مقفول في الأيام الجاية.</p>`;
+  if (!open.length) { area.innerHTML = `<p class="muted">المكان مقفول في الأيام الجاية.</p>`; return; }
+  await draw();
+  return async () => {
+    const { start } = state;
+    await draw();
+    if (start && !state.start && !$("dialog[open]")) toast("الميعاد اللي كنت مختاره اتحجز. اختار ميعاد تاني.", true);
+  };
 }
 
 /* Tournaments */
@@ -206,9 +235,15 @@ const tournamentHtml = (t, showPlace = false) => `<div class="stack" style="gap:
   ${role === "owner" ? "" : t.joined ? `<button class="btn ghost slim" data-leave="${t.id}">إلغاء اشتراكي</button>` : t.players < t.max_players ? `<button class="btn slim" data-join="${t.id}" data-title="${esc(t.title)}">اشترك</button>` : ""}</div></div>`;
 async function tournamentsPage(view) {
   document.title = "البطولات | PLAYNEX";
-  const list = await api("GET", "/api/tournaments");
-  view.innerHTML = `<section class="lead"><h1>البطولات الجاية</h1></section><div class="grid">${list.map(t => `<div class="panel">${tournamentHtml(t, true)}</div>`).join("") || `<div class="empty wide">لسه مفيش بطولات معلنة.</div>`}</div>`;
-  $(".grid", view).onclick = tournamentClicks;
+  view.innerHTML = `<section class="lead"><h1>البطولات الجاية</h1></section><div class="grid"></div>`;
+  const grid = $(".grid", view);
+  async function refresh() {
+    const list = await api("GET", "/api/tournaments");
+    morph(grid, list.map(t => `<div class="panel">${tournamentHtml(t, true)}</div>`).join("") || `<div class="empty wide">لسه مفيش بطولات معلنة.</div>`);
+  }
+  await refresh();
+  grid.onclick = tournamentClicks;
+  if (grid.isConnected) cleanup = stayLive("public", refresh);
 }
 function tournamentClicks(event) {
   const join = event.target.closest("[data-join]"), leave = event.target.closest("[data-leave]");
@@ -297,14 +332,14 @@ async function accountPage(view) {
     const now = JSON.stringify([bookings, chats]);
     if (now === last || !$("#bookings")) return;
     last = now;
-    $("#bookings").innerHTML = bookings.map(b => {
+    morph($("#bookings"), bookings.map(b => {
       const missed = b.status === "pending" && b.start_at < Date.now();
       return `<div class="stack" style="gap:4px"><div class="row between"><a href="/place/${b.place_id}" data-go><strong>${esc(b.place_name)}</strong></a><span class="badge ${missed ? "" : b.status}">${missed ? "المكان ما ردش" : BOOKING[b.status]}</span></div>
       <p>${esc(b.room_name)}، ${dayAndTime(b.start_at)} لحد ${clock(b.end_at)}</p>
       <div class="row between"><span class="muted small">كود <span class="ltr">${esc(b.code)}</span>، ${money(b.price)}</span>
       ${["pending", "confirmed"].includes(b.status) && b.start_at > Date.now() ? `<button class="btn ghost slim" data-cancel="${b.id}">إلغاء الحجز</button>` : ""}${b.can_review ? `<button class="btn slim" data-review="${b.place_id}">قيّم المكان</button>` : ""}</div></div>`;
-    }).join("") || `<p class="muted">لسه ما حجزتش. <a href="/" data-go>شوف الأماكن</a></p>`;
-    $("#chats").innerHTML = threads(chats.map(c => ({ ...c, title: c.place_name })), "لسه مفيش رسايل.");
+    }).join("") || `<p class="muted">لسه ما حجزتش. <a href="/" data-go>شوف الأماكن</a></p>`);
+    morph($("#chats"), threads(chats.map(c => ({ ...c, title: c.place_name })), "لسه مفيش رسايل."));
   }
   await refresh();
   view.firstChild.onclick = event => {
@@ -313,8 +348,7 @@ async function accountPage(view) {
     if (review) rateForm(Number(review.dataset.review), refresh).catch(error => toast(error.message, true));
     if (chat) openChat(Number(chat.dataset.chat), "customer", chat.dataset.title, refresh);
   };
-  const timer = setInterval(() => { if (!document.hidden) refresh().catch(() => {}); }, 15000);
-  cleanup = () => clearInterval(timer);
+  cleanup = stayLive("mine", refresh);
 }
 
 /* Chat, for both sides */

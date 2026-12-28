@@ -3,11 +3,11 @@ const ADVICE = { needs_review: "محتاج مراجعة", likely_legitimate: "غ
 let active = "applications", places = [], overview = {};
 
 function drawTabs() {
-  $("#tabs").innerHTML = [["applications", "طلبات التوثيق", overview.waiting], ["places", "الأماكن"], ["reviews", "التقييمات"]].map(([key, label, count]) => `<button class="chip" role="tab" data-tab="${key}" aria-selected="${active === key}">${label}${count ? `<span class="count">${count}</span>` : ""}</button>`).join("");
+  morph($("#tabs"), [["applications", "طلبات التوثيق", overview.waiting], ["places", "الأماكن"], ["reviews", "التقييمات"]].map(([key, label, count]) => `<button class="chip" role="tab" data-tab="${key}" aria-selected="${active === key}">${label}${count ? `<span class="count">${count}</span>` : ""}</button>`).join(""));
 }
 async function load() {
   overview = await api("GET", "/api/admin/overview");
-  $("#totals").innerHTML = [["أماكن ظاهرة", overview.live], ["عملاء", overview.customers], ["حجوزات آخر 7 أيام", overview.bookings_week]].map(([k, v]) => `<div><p class="muted small">${k}</p><p class="price num">${v}</p></div>`).join("");
+  morph($("#totals"), [["أماكن ظاهرة", overview.live], ["عملاء", overview.customers], ["حجوزات آخر 7 أيام", overview.bookings_week]].map(([k, v]) => `<div><p class="muted small">${k}</p><p class="price num">${v}</p></div>`).join(""));
   drawTabs();
   await { applications, places: placesTab, reviews }[active]();
 }
@@ -23,7 +23,7 @@ async function applications() {
   const rows = await api("GET", "/api/admin/business-applications");
   // Notes being typed survive a refresh of the list.
   const typed = new Map([...document.querySelectorAll("article textarea")].filter(t => t.value !== t.defaultValue).map(t => [t.closest("[data-id]").dataset.id, t.value]));
-  $("#tab").innerHTML = rows.map(x => `<article class="panel stack" data-id="${x.id}">
+  morph($("#tab"), rows.map(x => `<article class="panel stack" data-id="${x.id}">
     <div class="row between"><h2>${esc(x.place_name)} <span class="muted small ltr">@${esc(x.username)}</span></h2><span class="badge ${x.status}">${STATUS[x.status]}</span></div>
     <p>${esc(x.address)}<br><span class="ltr">${esc(x.phone)}</span> <span class="ltr">${esc(x.business_email)}</span> ${link(x.maps_url, "الخريطة")} ${link(x.social_url, "السوشيال")}</p>
     ${x.description ? `<p>${esc(x.description)}</p>` : ""}
@@ -31,19 +31,19 @@ async function applications() {
     ${x.ai_result ? `<div><p><strong>رأي Gemini: ${ADVICE[x.ai_result.recommendation] || ""}، ${x.ai_score}/100</strong></p><p class="muted">${esc(x.ai_result.summary)}</p>${(x.ai_result.signals || []).length ? `<p class="muted small">${x.ai_result.signals.map(esc).join("، ")}</p>` : ""}</div>` : ""}
     <label class="field">ملاحظة (بتوصل لصاحب المكان عند الرفض)<textarea rows="2" maxlength="1000">${esc(x.admin_note)}</textarea></label>
     <div class="row">${x.status === "approved" ? "" : `<button class="btn good" data-decision="approved">اعتماد</button>`}${x.status === "rejected" ? "" : `<button class="btn bad" data-decision="rejected">${x.status === "approved" ? "سحب التوثيق" : "رفض"}</button>`}<button class="btn ghost" data-analyze ${x.analysis?.state === "running" ? "disabled" : ""}>${x.analysis?.state === "running" ? "جاري التحليل..." : "تحليل Gemini"}</button></div>
-    ${x.analysis?.state === "failed" ? `<p class="error">تعذر التحليل: ${esc(x.analysis.error)}</p>` : x.analysis ? `<p class="muted small">ممكن ياخد كام دقيقة لو النت بطيء. تقدر تكمّل شغلك عادي.</p>` : ""}</article>`).join("") || `<div class="empty">مفيش طلبات.</div>`;
+    ${x.analysis?.state === "failed" ? `<p class="error">تعذر التحليل: ${esc(x.analysis.error)}</p>` : x.analysis ? `<p class="muted small">ممكن ياخد كام دقيقة لو النت بطيء. تقدر تكمّل شغلك عادي.</p>` : ""}</article>`).join("") || `<div class="empty">مفيش طلبات.</div>`);
   for (const [id, value] of typed) { const box = $(`[data-id="${id}"] textarea`); if (box) box.value = value; }
   clearTimeout(watching);
   if (rows.some(x => x.analysis?.state === "running")) watching = setTimeout(watch, 3000, rows.filter(x => x.analysis?.state === "running").map(x => x.id));
 }
 async function placesTab() {
   places = await api("GET", "/api/admin/places");
-  $("#tab").innerHTML = `<div><button class="btn" data-add>+ مكان جديد</button></div><section class="panel lines">${places.map(p => `<div class="row between" data-place="${p.id}"><div><strong>${esc(p.name)}</strong> <span class="muted small ltr">@${esc(p.username)}</span><p class="muted small">${TYPES[p.type]}${p.governorate ? `، ${esc(p.governorate)}` : ""}، <span class="ltr">${esc(p.phone)}</span>، رومات: ${p.rooms}، حجوزات: ${p.bookings}</p></div>
-    <div class="row"><span class="badge ${p.suspended ? "rejected" : p.verification || ""}">${p.suspended ? "موقوف" : STATUS[p.verification] || "ما قدّمش طلب"}</span><button class="btn ghost slim" data-edit>تعديل</button><button class="btn ghost slim" data-suspend>${p.suspended ? "إظهار" : "إيقاف"}</button><button class="btn ghost slim" data-delete>حذف</button></div></div>`).join("") || `<p class="muted">مفيش أماكن.</p>`}</section>`;
+  morph($("#tab"), `<div><button class="btn" data-add>+ مكان جديد</button></div><section class="panel lines">${places.map(p => `<div class="row between" data-place="${p.id}"><div><strong>${esc(p.name)}</strong> <span class="muted small ltr">@${esc(p.username)}</span><p class="muted small">${TYPES[p.type]}${p.governorate ? `، ${esc(p.governorate)}` : ""}، <span class="ltr">${esc(p.phone)}</span>، رومات: ${p.rooms}، حجوزات: ${p.bookings}</p></div>
+    <div class="row"><span class="badge ${p.suspended ? "rejected" : p.verification || ""}">${p.suspended ? "موقوف" : STATUS[p.verification] || "ما قدّمش طلب"}</span><button class="btn ghost slim" data-edit>تعديل</button><button class="btn ghost slim" data-suspend>${p.suspended ? "إظهار" : "إيقاف"}</button><button class="btn ghost slim" data-delete>حذف</button></div></div>`).join("") || `<p class="muted">مفيش أماكن.</p>`}</section>`);
 }
 async function reviews() {
   const rows = await api("GET", "/api/admin/reviews");
-  $("#tab").innerHTML = `<section class="panel lines">${rows.map(r => `<div class="row between"><div><strong>${esc(r.place_name)}</strong> <span class="num">★ ${r.rating}</span> ${r.visited ? `<span class="verified">✓ زيارة مؤكدة</span>` : `<span class="muted small">من غير زيارة مؤكدة</span>`}<p>${esc(r.author)}${r.comment ? `: ${esc(r.comment)}` : ""}</p></div><button class="btn ghost slim" data-review="${r.id}">حذف</button></div>`).join("") || `<p class="muted">مفيش تقييمات.</p>`}</section>`;
+  morph($("#tab"), `<section class="panel lines">${rows.map(r => `<div class="row between"><div><strong>${esc(r.place_name)}</strong> <span class="num">★ ${r.rating}</span> ${r.visited ? `<span class="verified">✓ زيارة مؤكدة</span>` : `<span class="muted small">من غير زيارة مؤكدة</span>`}<p>${esc(r.author)}${r.comment ? `: ${esc(r.comment)}` : ""}</p></div><button class="btn ghost slim" data-review="${r.id}">حذف</button></div>`).join("") || `<p class="muted">مفيش تقييمات.</p>`}</section>`);
 }
 function placeForm(p) {
   openForm({
@@ -77,7 +77,8 @@ $("#panel").onclick = event => {
   if (d.review) return openForm({ title: "تحذف التقييم؟", submit: "حذف", tone: "bad", onSubmit: async () => { await api("DELETE", `/api/admin/reviews/${d.review}`); await load(); } });
 };
 signedOut = () => { if (!$("#panel").hidden) show(false); };
-function show(signedIn) { $("#login").hidden = signedIn; $("#panel").hidden = $("#logout").hidden = !signedIn; if (signedIn) run(null, load); }
+let stopLive;
+function show(signedIn) { stopLive?.(); stopLive = signedIn ? stayLive("admin", load) : null; $("#login").hidden = signedIn; $("#panel").hidden = $("#logout").hidden = !signedIn; if (signedIn) run(null, load); }
 $("#login").onsubmit = event => { event.preventDefault(); run($("#login .btn"), async () => { await api("POST", "/api/admin/login", Object.fromEntries(new FormData(event.target))); event.target.reset(); show(true); }); };
 $("#logout").onclick = () => run($("#logout"), async () => { await api("POST", "/api/admin/logout"); show(false); });
 api("GET", "/api/session").then(({ admin }) => show(admin)).catch(error => { show(false); toast(error.message, true); });

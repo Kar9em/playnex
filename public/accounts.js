@@ -13,9 +13,9 @@ const tableHtml = (rows, columns, empty) => rows.length ? `<div class="scroll"><
   <tbody>${rows.map(row => `<tr>${columns.map(([, cell, numeric]) => `<td${numeric ? ' class="end num"' : ""}>${cell(row)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>` : `<p class="muted">${empty}</p>`;
 const sumLine = (label, value, strong) => `<div class="row between">${strong ? `<strong>${label}</strong><strong class="num">${money(value)}</strong>` : `<span>${label}</span><span class="num">${money(value)}</span>`}</div>`;
 
-/** page: { tab, now(), current(), menu(), refreshMenu(), reload() } */
+/** page: { tab, paint(html), now(), current(), menu(), refreshMenu(), reload() } */
 function accountPages(page) {
-  const { tab } = page, today = () => isoDay(page.now() - 6 * 3600000);
+  const today = () => isoDay(page.now() - 6 * 3600000);
   const dateField = () => ({ name: "date", label: "التاريخ", type: "date", value: today(), attrs: { max: today() } });
   const left = item => item.stock === null ? "من غير رصيد" : `${amount(item.stock)}${item.unit ? " " + esc(item.unit) : ""}`;
 
@@ -50,14 +50,14 @@ function accountPages(page) {
     const line = i => `<div class="row between" data-stock="${i.id}"><div><strong>${esc(i.name)}</strong>${i.for_sale ? "" : ` <span class="badge">خامة</span>`}${i.low ? ` <span class="badge pending">قرب يخلص</span>` : ""}
         <p class="muted small">الموجود: ${left(i)}${i.for_sale ? `، بيتباع بـ ${money(i.price)}` : ""}، ${i.cost === null ? "التكلفة مش مسجلة" : `التكلفة ${money(i.cost)}`}</p></div>
       <div class="row"><button class="btn slim" data-buy>شراء</button>${i.stock !== null ? `<button class="btn ghost slim" data-take>هالك أو استخدام</button><button class="btn ghost slim" data-moves>الحركة</button>` : ""}<button class="btn ghost slim" data-edit-item>تعديل</button><button class="btn ghost slim" data-delete-item>حذف</button></div></div>`;
-    tab.innerHTML = `<div class="totals"><div><p class="muted small">قيمة المخزون</p><p class="price num">${money(tracked.reduce((n, i) => n + Math.max(0, i.stock) * (i.cost || 0), 0))}</p></div><div><p class="muted small">أصناف ليها رصيد</p><p class="price num">${tracked.length}</p></div><div><p class="muted small">قربت تخلص</p><p class="price num">${low.length}</p></div></div>
+    page.paint(`<div class="totals"><div><p class="muted small">قيمة المخزون</p><p class="price num">${money(tracked.reduce((n, i) => n + Math.max(0, i.stock) * (i.cost || 0), 0))}</p></div><div><p class="muted small">أصناف ليها رصيد</p><p class="price num">${tracked.length}</p></div><div><p class="muted small">قربت تخلص</p><p class="price num">${low.length}</p></div></div>
       <section class="panel stack"><div class="row between"><h2>المنيو والمخزون</h2><div class="row"><button class="btn slim" data-add-item>+ صنف</button>${items.length ? `<button class="btn ghost slim" data-count>جرد</button>` : ""}</div></div>
         <p class="muted small">سجّل شراء أو جرد للصنف عشان يبقى ليه رصيد. بعدها كل طلب بيخصم منه لوحده.</p>
         <div class="lines">${items.map(line).join("") || `<p class="muted">ضيف المشاريب والأكل والخامات.</p>`}</div></section>
       <section class="panel stack"><h2>الجرد السابق</h2><div class="lines">${counts.map(c => {
         const off = c.lines.filter(l => l.expected !== null && l.expected !== l.counted), value = off.reduce((n, l) => n + (l.counted - l.expected) * (l.unit_cost || 0), 0);
         return `<details><summary>${dayAndTime(c.at)}، ${off.length ? `${off.length} صنف فيه فرق، ${value < 0 ? "عجز" : "زيادة"} ${money(Math.abs(value))}` : "من غير فروق"}${c.note ? `، ${esc(c.note)}` : ""}</summary>${tableHtml(c.lines, [["الصنف", l => esc(l.item_name)], ["المتوقع", l => l.expected === null ? "أول جرد" : amount(l.expected), true], ["الفعلي", l => amount(l.counted), true], ["الفرق", l => l.expected === null ? "" : amount(l.counted - l.expected), true]], "")}</details>`;
-      }).join("") || `<p class="muted">لسه مفيش جرد.</p>`}</div></section>`;
+      }).join("") || `<p class="muted">لسه مفيش جرد.</p>`}</div></section>`);
   }
   const saved = message => async () => { await drawStock(); await page.reload(); toast(message); };
   function editItem(item) {
@@ -90,11 +90,11 @@ function accountPages(page) {
     const row = (title, detail, value, kind, id) => `<div class="row between"><div><strong>${title}</strong><p class="muted small">${detail}</p></div><span class="num">${money(value)} <button class="link" data-undo="${kind}" data-id="${id}" data-title="${title}">حذف</button></span></div>`;
     const entry = e => row(esc(e.category), `${showDay(e.on_date)}${e.note ? `، ${esc(e.note)}` : ""}`, e.amount, "entries", e.id);
     const panel = (title, button, rows, empty) => `<section class="panel stack"><div class="row between"><h2>${title}</h2>${button}</div><div class="lines">${rows.join("") || `<p class="muted">${empty}</p>`}</div></section>`;
-    tab.innerHTML = `<p class="muted small">حساب الجلسات بيدخل في الإيراد لوحده، فمتسجلوش هنا تاني. القوايم دي فيها آخر 50 عملية. الكل بيتحسب في «التقارير»، وتفاصيله بتنزل في ملف Excel.</p><div class="halves">
+    page.paint(`<p class="muted small">حساب الجلسات بيدخل في الإيراد لوحده، فمتسجلوش هنا تاني. القوايم دي فيها آخر 50 عملية. الكل بيتحسب في «التقارير»، وتفاصيله بتنزل في ملف Excel.</p><div class="halves">
       ${panel("المصروفات", `<button class="btn slim" data-add-entry="expense">+ مصروف</button>`, entries.expense.map(entry), "سجّل الإيجار والكهرباء والمرتبات.")}
       ${panel("المشتريات", `<button class="btn slim" data-buy>+ شراء</button>`, purchases.map(p => row(esc(p.item_name), `${amount(p.qty)}، ${showDay(p.on_date)}${p.supplier ? `، ${esc(p.supplier)}` : ""}`, p.total, "purchases", p.id)), "مشتريات البوفيه بتزوّد المخزون لوحدها.")}
       ${panel("إيرادات أخرى", `<button class="btn slim" data-add-entry="income">+ إيراد</button>`, entries.income.map(entry), "زي اشتراكات البطولات والكروت.")}
-      ${panel("بيع من غير جلسة", `<button class="btn slim" data-counter>+ بيع</button>`, sales.map(s => row(esc(s.name), `${s.qty} × ${money(s.price)}، ${dayAndTime(s.sold_at)}`, s.price * s.qty, "sales", s.id)), "لحد اشترى من البوفيه من غير ما يلعب.")}</div>`;
+      ${panel("بيع من غير جلسة", `<button class="btn slim" data-counter>+ بيع</button>`, sales.map(s => row(esc(s.name), `${s.qty} × ${money(s.price)}، ${dayAndTime(s.sold_at)}`, s.price * s.qty, "sales", s.id)), "لحد اشترى من البوفيه من غير ما يلعب.")}</div>`);
     drawMoney.categories = entries.categories;
   }
 
@@ -128,9 +128,9 @@ function accountPages(page) {
     const [from, to] = rangeDates(), query = `from=${from}&to=${to}`, view = reportView, r = await api("GET", `/api/owner/reports?${query}`);
     if (page.current() !== "reports" || view !== reportView || rangeDates().join() !== [from, to].join()) return;
     const chips = (list, chosen, name) => list.map(([key, label]) => `<button class="chip" data-${name}="${key}" aria-pressed="${key === chosen}">${label}</button>`).join("");
-    tab.innerHTML = `<div class="chips">${chips(REPORTS, reportView, "report")}</div><div class="chips">${chips(RANGES, reportRange, "range")}</div>
+    page.paint(`<div class="chips">${chips(REPORTS, reportView, "report")}</div><div class="chips">${chips(RANGES, reportRange, "range")}</div>
       <form class="row" id="range"><label class="field">من<input type="date" name="from" value="${from}" max="${today()}" required></label><label class="field">لحد<input type="date" name="to" value="${to}" max="${today()}" required></label><button class="btn ghost slim">اعرض</button><a class="btn ghost slim" href="/api/owner/reports.csv?type=${reportView}&${query}" download>تنزيل لـ Excel</a></form>
-      ${VIEWS[reportView](r)}<p class="muted small">يوم الحساب من 6 الصبح لـ 6 الصبح. الجلسة بتتحسب لما تنتهي.</p>`;
+      ${VIEWS[reportView](r)}<p class="muted small">يوم الحساب من 6 الصبح لـ 6 الصبح. الجلسة بتتحسب لما تنتهي.</p>`);
     $("#range").onsubmit = event => {
       event.preventDefault();
       const { from: a, to: b } = Object.fromEntries(new FormData(event.target)), kept = reportRange;
