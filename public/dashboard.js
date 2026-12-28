@@ -56,20 +56,23 @@ async function dashboardPage(view) {
   /* Daily board */
   const sessionBill = s => {
     const minutes = Math.max(1, Math.ceil((now() - s.started_at) / 60000));
-    return Math.round(minutes / 60 * s.hourly_price) + s.items.reduce((sum, i) => sum + i.price * i.qty, 0);
+    const current = s.rate_since === null ? minutes : Math.max(0, Math.ceil((now() - s.rate_since) / 60000));
+    return Math.round(s.carried + current / 60 * s.hourly_price) + s.items.reduce((sum, i) => sum + i.price * i.qty, 0);
   };
   const duration = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map(n => String(n).padStart(2, "0")).join(":"); };
+  const nextBooking = r => board.bookings.find(b => b.room_id === r.id && b.status === "confirmed" && b.end_at > now() && b.id !== r.session?.booking_id);
   function roomCard(r) {
-    const s = r.session, next = board.bookings.find(b => b.room_id === r.id && b.status === "confirmed" && b.end_at > now() && b.id !== s?.booking_id);
+    const s = r.session, next = nextBooking(r);
     const nextLine = next ? `<p class="small muted">${next.start_at <= now() + 1800000 ? "حجز" : "الحجز الجاي"}: ${esc(next.customer_name)}، ${next.start_at - now() > 64800000 ? dayAndTime(next.start_at) : clock(next.start_at)}</p>` : "";
-    const head = `<div class="row between"><h3>${esc(r.name)}</h3><span class="muted small">${consoleHtml(r.console_type)}، ${money(r.hourly_price)} للساعة</span></div>`;
+    const head = `<div class="row between"><h3>${esc(r.name)}</h3><span class="muted small">${consoleHtml(r.console_type)}، ${rateText(r)}</span></div>`;
     if (!s) return `<div class="room" data-room="${r.id}">${head}<p class="${r.status}">${r.status === "available" ? "فاضية" : "مشغولة"}</p>${nextLine}<div class="row">
       ${next && next.start_at <= now() + 1800000 ? `<button class="btn slim" data-arrived="${next.id}">${esc(next.customer_name)} وصل، ابدأ</button>` : ""}<button class="btn slim ${next && next.start_at <= now() + 1800000 ? "ghost" : ""}" data-start>ابدأ جلسة</button>
       <button class="btn ghost slim" data-toggle="${r.status === "available" ? "occupied" : "available"}">${r.status === "available" ? "علّمها مشغولة" : "علّمها فاضية"}</button></div></div>`;
     return `<div class="room live" data-room="${r.id}" data-session="${s.id}">${head}<div class="timer num" data-since="${s.started_at}" data-planned="${s.planned_minutes || ""}"></div>
-      <p class="small muted">${s.customer_name ? esc(s.customer_name) + "، " : ""}بدأت ${clock(s.started_at)}${s.planned_minutes ? `، تخلص ${clock(s.started_at + s.planned_minutes * 60000)}` : "، وقت مفتوح"}</p>
+      <p class="small muted">${s.customer_name ? esc(s.customer_name) + "، " : ""}بدأت ${clock(s.started_at)}${s.planned_minutes ? `، تخلص ${clock(s.started_at + s.planned_minutes * 60000)}` : "، وقت مفتوح"}${r.multi_price !== null || s.mode === "multi" ? `، <strong>${MODES[s.mode]}</strong>` : ""}</p>
       ${s.items.length ? `<div class="small">${s.items.map(i => `<div class="row between"><span>${esc(i.name)}${i.qty > 1 ? ` × ${i.qty}` : ""}</span><span class="num">${money(i.price * i.qty)} <button class="link" data-remove-item="${i.id}" aria-label="شيل ${esc(i.name)}">شيل</button></span></div>`).join("")}</div>` : ""}${nextLine}
-      <div class="row between"><strong class="num" data-bill></strong><div class="row"><button class="btn ghost slim" data-item>+ طلب</button><button class="btn slim" data-end>إنهاء وحساب</button></div></div></div>`;
+      <div class="row between"><strong class="num" data-bill></strong><div class="row"><button class="btn ghost slim" data-item>+ طلب</button><button class="btn slim" data-end>إنهاء وحساب</button></div></div>
+      <div class="row small">${s.planned_minutes ? `<button class="link" data-more-time>زوّد الوقت</button>` : ""}${r.multi_price === null && s.mode === "single" ? "" : `<button class="link" data-mode="${s.mode === "multi" ? "single" : "multi"}">حوّلها ${MODES[s.mode === "multi" ? "single" : "multi"]}</button>`}${board.rooms.length > 1 ? `<button class="link" data-move>انقل لروم تانية</button>` : ""}</div></div>`;
   }
   function tick() {
     for (const el of document.querySelectorAll("[data-since]")) {
@@ -77,7 +80,8 @@ async function dashboardPage(view) {
       el.textContent = duration(now() - since);
       const over = Boolean(planned) && now() > since + planned;
       card.classList.toggle("over", over);
-      if (over && !alerted.has(card.dataset.session)) { alerted.add(card.dataset.session); beep(); toast(`وقت ${$("h3", card).textContent} خلص.`); }
+      const alarm = `${card.dataset.session}/${el.dataset.planned}`; // more time means a new alarm
+      if (over && !alerted.has(alarm)) { alerted.add(alarm); beep(); toast(`وقت ${$("h3", card).textContent} خلص.`); }
       $("[data-bill]", card).textContent = money(sessionBill(board.rooms.find(r => r.id === Number(card.dataset.room)).session));
     }
   }
@@ -97,7 +101,7 @@ async function dashboardPage(view) {
       : `${started || b.start_at - now() < 1800000 ? `<button class="btn slim" data-act="start">وصل، ابدأ الجلسة</button>` : ""}${started ? `<button class="btn ghost slim" data-act="complete">تم من غير عدّاد</button><button class="btn ghost slim" data-act="no_show">ما حضرش</button>` : `<button class="btn ghost slim" data-act="cancel">إلغاء</button>`}`;
     const phone = b.customer_phone.replace(/^\+|^00/, "").replace(/^0/, "20");
     const whatsapp = b.status === "confirmed" ? ` <a href="https://wa.me/${phone}?text=${encodeURIComponent(`أهلاً ${b.customer_name}، حجزك في ${place.name} مؤكد: ${b.room_name}، ${dayAndTime(b.start_at)}. كود الحجز ${b.code}`)}" target="_blank" rel="noopener">واتساب</a>` : "";
-    return `<div class="row between" data-booking="${b.id}"><div><p><strong>${esc(b.customer_name)}</strong> <a class="ltr" href="tel:${esc(b.customer_phone)}">${esc(b.customer_phone)}</a>${whatsapp}</p><p>${esc(b.room_name)}، ${dayAndTime(b.start_at)} لحد ${clock(b.end_at)}</p><p class="muted small">${money(b.price)}، كود <span class="ltr">${esc(b.code)}</span>${b.note ? `، ${esc(b.note)}` : ""}</p></div><div class="row">${buttons}</div></div>`;
+    return `<div class="row between" data-booking="${b.id}"><div><p><strong>${esc(b.customer_name)}</strong> <a class="ltr" href="tel:${esc(b.customer_phone)}">${esc(b.customer_phone)}</a>${whatsapp}</p><p>${esc(b.room_name)}${b.mode === "multi" ? " (مالتي)" : ""}، ${dayAndTime(b.start_at)} لحد ${clock(b.end_at)}</p><p class="muted small">${money(b.price)}، كود <span class="ltr">${esc(b.code)}</span>${b.note ? `، ${esc(b.note)}` : ""}</p></div><div class="row">${buttons}</div></div>`;
   }
   function drawBookings() {
     const waiting = pending(), rest = board.bookings.filter(b => b.status === "confirmed");
@@ -125,13 +129,15 @@ async function dashboardPage(view) {
 
   /* Place details */
   const timeValue = m => m === null ? "" : `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
-  const partsOf = p => JSON.stringify([p.rooms, p.photos, p.logo]);
+  const partsOf = p => JSON.stringify([p.rooms, p.photos, p.logo, p.offer, p.offer_until]);
   let drawnParts;
   function drawPlace() {
     drawnParts = partsOf(place);
     const locked = place.verification === "approved", off = String(place.closed_days || "").split(",").filter(Boolean);
     tab.innerHTML = `<section class="panel stack"><div class="row between"><h2>الرومات</h2><button class="btn slim" data-add-room>+ روم</button></div>
-        <div class="lines">${place.rooms.map(r => `<div class="row between" data-edit="${r.id}"><div><strong>${esc(r.name)}</strong><p class="muted small">${consoleHtml(r.console_type)}، ${r.controllers} دراع، ${money(r.hourly_price)} للساعة</p></div><div class="row"><button class="btn ghost slim" data-edit-room>تعديل</button><button class="btn ghost slim" data-delete-room>حذف</button></div></div>`).join("") || `<p class="muted">لسه مفيش رومات.</p>`}</div></section>
+        <div class="lines">${place.rooms.map(r => `<div class="row between" data-edit="${r.id}"><div><strong>${esc(r.name)}</strong><p class="muted small">${consoleHtml(r.console_type)}، ${r.controllers} دراع، ${rateText(r)}</p></div><div class="row"><button class="btn ghost slim" data-edit-room>تعديل</button><button class="btn ghost slim" data-delete-room>حذف</button></div></div>`).join("") || `<p class="muted">لسه مفيش رومات.</p>`}</div></section>
+      <section class="panel stack"><div class="row between"><h2>عرض على صفحتك</h2><div class="row"><button class="btn slim" data-offer>${place.offer ? "تعديل" : "+ عرض"}</button>${place.offer ? `<button class="btn ghost slim" data-offer-off>شيل العرض</button>` : ""}</div></div>
+        ${place.offer ? `${offerHtml(place)}${place.offer_until && place.offer_until < isoDay(now() - 6 * 3600000) ? `<p class="muted small">العرض ده خلص ومش ظاهر للعملاء.</p>` : ""}` : `<p class="muted">اكتب عرض زي «ساعتين والتالتة هدية»، وهيظهر للعملاء على كارت المكان وصفحته.</p>`}</section>
       <section class="panel stack"><h2>الصور</h2><div class="row"><div class="logo">${place.logo ? `<img src="${esc(place.logo)}" alt="اللوجو">` : "؟"}</div><label class="field">اللوجو (لحد 2MB)<input type="file" id="logo" accept="image/png,image/jpeg,image/webp"></label></div>
         <div class="thumbs">${place.photos.map(x => `<figure><img src="${esc(x.url)}" alt=""><button class="link small" data-photo="${x.id}">حذف</button></figure>`).join("")}</div>
         <label class="field">ضيف صور للمكان (لحد 8 صور، 5MB للصورة)<input type="file" id="photos" multiple accept="image/png,image/jpeg,image/webp"></label></section>
@@ -171,7 +177,7 @@ async function dashboardPage(view) {
   function editRoom(room) {
     openForm({
       title: room ? "تعديل الروم" : "روم جديدة",
-      fields: [{ name: "name", label: "اسم الروم", value: room?.name, attrs: { maxlength: 60 } }, { name: "hourly_price", label: "سعر الساعة (جنيه)", type: "number", value: room?.hourly_price, attrs: { min: 0, step: "any" } },
+      fields: [{ name: "name", label: "اسم الروم", value: room?.name, attrs: { maxlength: 60 } }, { name: "hourly_price", label: "سعر الساعة (جنيه)", type: "number", value: room?.hourly_price, attrs: { min: 0, step: "any" } }, { name: "multi_price", label: "سعر ساعة المالتي (اختياري)", type: "number", required: false, value: room?.multi_price, attrs: { min: 0, step: "any" } },
         { name: "console_type", label: "الجهاز", value: room?.console_type, options: meta.consoles.map(c => [c, CONSOLE(c)]) }, { name: "controllers", label: "عدد الدراعات", type: "number", value: room?.controllers || 2, attrs: { min: 1, max: 8 } }],
       onSubmit: async values => { await api(room ? "PUT" : "POST", room ? `/api/rooms/${room.id}` : "/api/rooms", values); await refreshMedia(); }
     });
@@ -250,9 +256,27 @@ async function dashboardPage(view) {
     if (d.arrived) return act(button, "POST", `/api/owner/bookings/${d.arrived}/start`);
     if (d.toggle) return act(button, "PUT", `/api/rooms/${room.id}`, { status: d.toggle });
     if ("start" in d) return openForm({
-      title: `جلسة في ${room.name}`, submit: "ابدأ العدّاد", fields: [{ name: "planned_minutes", label: "المدة", wide: true, options: [["", "وقت مفتوح"], [30, "نص ساعة"], [60, "ساعة"], [90, "ساعة ونص"], [120, "ساعتين"], [180, "3 ساعات"], [240, "4 ساعات"]], required: false }],
+      title: `جلسة في ${room.name}`, submit: "ابدأ العدّاد", fields: [...(room.multi_price === null ? [] : [{ name: "mode", label: "نوع اللعب", wide: true, options: [["single", `سنجل، ${money(room.hourly_price)} للساعة`], ["multi", `مالتي، ${money(room.multi_price)} للساعة`]] }]), { name: "planned_minutes", label: "المدة", wide: true, options: [["", "وقت مفتوح"], [30, "نص ساعة"], [60, "ساعة"], [90, "ساعة ونص"], [120, "ساعتين"], [180, "3 ساعات"], [240, "4 ساعات"]], required: false }],
       onSubmit: async values => { await api("POST", `/api/rooms/${room.id}/session`, values); await reload(); }
     });
+    if (d.mode) return act(button, "POST", `/api/sessions/${room.session.id}/mode`, { mode: d.mode }).then(done => { if (done) toast(`${room.name} بقت ${MODES[d.mode]} من دلوقتي. اللي فات اتحسب بسعره.`); });
+    if ("moreTime" in d) {
+      const next = nextBooking(room);
+      return openForm({
+        title: `زوّد وقت ${room.name}`, submit: "زوّد", text: next ? `خد بالك: الروم عليها حجز لـ ${next.customer_name}، ${dayAndTime(next.start_at)}.` : "",
+        fields: [{ name: "minutes", label: "هتزود قد إيه؟", wide: true, required: false, options: [[30, "نص ساعة"], [60, "ساعة"], [90, "ساعة ونص"], [120, "ساعتين"], ["", "خليها وقت مفتوح"]] }],
+        onSubmit: async values => { await api("POST", `/api/sessions/${room.session.id}/time`, values); await reload(); }
+      });
+    }
+    if ("move" in d) {
+      const free = board.rooms.filter(r => !r.session && r.status === "available");
+      if (!free.length) return toast("مفيش روم فاضية دلوقتي.", true);
+      return openForm({
+        title: `انقل جلسة ${room.name}`, submit: "انقل", text: "الوقت والطلبات بيتنقلوا معاها. اللي فات بيتحسب بسعر الروم القديمة، والباقي بسعر الجديدة.",
+        fields: [{ name: "room_id", label: "الروم الجديدة", wide: true, options: free.map(r => { const next = nextBooking(r); return [r.id, `${r.name}، ${rateText(r)}${next ? ` (محجوزة ${dayAndTime(next.start_at)})` : ""}`]; }) }],
+        onSubmit: async values => { await api("POST", `/api/sessions/${room.session.id}/move`, values); await reload(); toast("الجلسة اتنقلت."); }
+      });
+    }
     if ("item" in d) return accounts.orderForm({ title: `طلب لـ ${room.name}`, submit: "ضيف للحساب", url: `/api/sessions/${room.session.id}/items` });
     if ("sound" in d) { sound = !sound; localStorage.setItem("playnex-sound", sound ? "on" : "off"); drawToday(); return beep(); }
     if ("addEvent" in d) return openForm({
@@ -273,6 +297,12 @@ async function dashboardPage(view) {
       });
     });
     const edited = place.rooms.find(r => r.id === Number(hit("[data-edit]")?.dataset.edit));
+    if ("offer" in d) return openForm({
+      title: "عرض على صفحتك", submit: "نشر العرض", text: "بيظهر للعملاء على كارت المكان وصفحته.",
+      fields: [{ name: "offer", label: "العرض", wide: true, value: place.offer, attrs: { maxlength: 140, placeholder: "ساعتين والتالتة هدية" } }, { name: "offer_until", label: "آخر يوم (اختياري)", type: "date", wide: true, required: false, value: place.offer_until, attrs: { min: isoDay(now() - 6 * 3600000) } }],
+      onSubmit: async values => { await api("PUT", "/api/owner/offer", values); await refreshMedia(); toast("العرض ظاهر على صفحتك."); }
+    });
+    if ("offerOff" in d) return run(button, async () => { await api("PUT", "/api/owner/offer", { offer: "" }); await refreshMedia(); toast("العرض اتشال."); });
     if ("addRoom" in d) return editRoom();
     if ("editRoom" in d) return editRoom(edited);
     if ("deleteRoom" in d) return openForm({ title: `تحذف ${edited.name}؟`, submit: "حذف الروم", tone: "bad", onSubmit: async () => { await api("DELETE", `/api/rooms/${edited.id}`); await refreshMedia(); } });

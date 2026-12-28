@@ -4,6 +4,9 @@ let cleanup = null; // stops the timers of the page being left
 
 const CONSOLE = type => type === "Other" ? "جهاز آخر" : type;
 const consoleHtml = type => `<bdi>${esc(CONSOLE(type))}</bdi>`; // keeps "PS5" and the number after it in reading order
+const MODES = { single: "سنجل", multi: "مالتي" };
+const rateText = r => r.multi_price === null ? `${money(r.hourly_price)} للساعة` : `سنجل ${money(r.hourly_price)}، مالتي ${money(r.multi_price)} للساعة`;
+const offerHtml = p => p.offer ? `<p class="offer"><strong>عرض:</strong> ${esc(p.offer)}${p.offer_until ? ` <span class="small">لحد ${cairo({ day: "numeric", month: "long" }).format(Date.parse(p.offer_until + "T12:00:00Z"))}</span>` : ""}</p>` : "";
 const logoHtml = p => `<div class="logo">${p.logo ? `<img src="${esc(p.logo)}" alt="">` : esc((p.name || "?").charAt(0))}</div>`;
 const devices = rooms => [...new Set(rooms.map(r => r.console_type))].map(consoleHtml).join("، ");
 const ratingText = p => p.review_count ? `<span class="num">★ ${p.rating}</span> <span class="muted small">(${p.review_count})</span>` : `<span class="muted small">لسه من غير تقييم</span>`;
@@ -97,7 +100,7 @@ async function homePage(view) {
       <a class="panel card" href="/place/${p.id}" data-go>
         <div class="who">${logoHtml(p)}<div><h3>${esc(p.name)}</h3><p class="muted small">${TYPES[p.type]}${p.area || p.governorate ? ` في ${esc([p.area, p.governorate].filter(Boolean).join("، "))}` : ""}</p></div></div>
         <p class="small">${[p.rooms.length ? devices(p.rooms) : "لسه مفيش رومات", p.open_now === null ? "" : p.open_now ? `<span class="available">مفتوح دلوقتي</span>` : `<span class="occupied">مقفول دلوقتي</span>`].filter(Boolean).join("، ")}</p>
-        <div class="row between"><span>${p.rooms.length ? `من <strong class="num">${money(cheapest(p))}</strong> للساعة` : ""}</span><span>${ratingText(p)}</span></div>
+        <div class="row between"><span>${p.rooms.length ? `من <strong class="num">${money(cheapest(p))}</strong> للساعة` : ""}</span><span>${ratingText(p)}</span></div>${offerHtml(p)}
       </a>`).join("") || `<div class="empty wide">${places.length ? "مفيش مكان بالمواصفات دي. جرّب تشيل فلتر." : "لسه مفيش أماكن موثّقة على Pausa."}</div>`);
   };
   const form = $("#filters");
@@ -151,6 +154,7 @@ function placeHtml(p, menu, events) {
       <div class="who">${logoHtml(p)}<div><h1>${esc(p.name)}</h1><p>${TYPES[p.type]} <span class="verified">✓ موثّق</span> ${p.open_now === null ? "" : p.open_now ? `<span class="available small">مفتوح دلوقتي</span>` : `<span class="occupied small">مقفول دلوقتي</span>`}</p></div></div>
       <div>${ratingText(p)}</div>
     </div>
+    ${offerHtml(p)}
     ${p.photos.length ? `<div class="photos" tabindex="0" aria-label="صور المكان">${p.photos.map((x, i) => `<img src="${esc(x.url)}" alt="${esc(p.name)}، صورة ${i + 1}" loading="lazy">`).join("")}</div>` : ""}
     <div class="split">
       <section class="panel stack" id="booking" data-keep></section>
@@ -167,14 +171,14 @@ function placeHtml(p, menu, events) {
 
 /** Fills box and returns what updates the free times, or nothing when the place can't be booked here. */
 async function bookingPanel(box, p) {
-  const roomLine = r => `<div class="row between"><div><strong>${esc(r.name)}</strong><p class="muted small">${consoleHtml(r.console_type)}، ${r.controllers === 1 ? "دراع واحد" : r.controllers === 2 ? "دراعين" : r.controllers + " دراعات"}</p></div><span class="num">${money(r.hourly_price)} للساعة</span></div>`;
+  const roomLine = r => `<div class="row between"><div><strong>${esc(r.name)}</strong><p class="muted small">${consoleHtml(r.console_type)}، ${r.controllers === 1 ? "دراع واحد" : r.controllers === 2 ? "دراعين" : r.controllers + " دراعات"}</p></div><span class="num">${rateText(r)}</span></div>`;
   box.innerHTML = `<h2>الرومات</h2><div class="lines">${p.rooms.map(roomLine).join("") || `<p class="muted">المكان لسه ما ضافش رومات.</p>`}</div>`;
   if (!p.rooms.length || role === "owner") return;
   let days;
   try { ({ days } = await api("GET", `/api/places/${p.id}/availability`)); }
   catch (error) { box.insertAdjacentHTML("beforeend", `<p class="muted">${esc(error.message)}</p>`); return; }
   const open = days.filter(d => d.open);
-  const state = { room: p.rooms[0].id, date: open[0]?.date, hours: 1, start: null }, saved = visit.get("pick-" + p.id);
+  const state = { room: p.rooms[0].id, date: open[0]?.date, hours: 1, mode: "single", start: null }, saved = visit.get("pick-" + p.id);
   if (saved && p.rooms.some(r => r.id === saved.room) && open.some(d => d.date === saved.date)) Object.assign(state, saved);
   const area = document.createElement("div");
   area.className = "stack";
@@ -188,18 +192,20 @@ async function bookingPanel(box, p) {
     if (mine !== request) return;
     if (!slots.some(s => s.start === state.start && s.free)) state.start = null;
     const room = p.rooms.find(r => r.id === state.room);
+    if (room.multi_price === null) state.mode = "single";
     morph(area, `<h2>احجز ميعاد</h2>
       <div class="stack" style="gap:6px"><span class="muted small">الروم</span><div class="chips">${p.rooms.map(r => chip("room", r.id, r.name)).join("")}</div></div>
+      ${room.multi_price === null ? "" : `<div class="stack" style="gap:6px"><span class="muted small">نوع اللعب</span><div class="chips">${chip("mode", "single", `سنجل، ${money(room.hourly_price)}`)}${chip("mode", "multi", `مالتي، ${money(room.multi_price)}`)}</div></div>`}
       <div class="stack" style="gap:6px"><span class="muted small">اليوم</span><div class="chips days">${open.map(d => chip("date", d.date, dayName(d.date))).join("")}</div></div>
       <div class="stack" style="gap:6px"><span class="muted small">المدة</span><div class="chips">${[[1, "ساعة"], [1.5, "ساعة ونص"], [2, "ساعتين"], [3, "3 ساعات"], [4, "4 ساعات"], [6, "6 ساعات"]].map(([h, l]) => chip("hours", h, l)).join("")}</div></div>
       <div class="stack" style="gap:6px"><span class="muted small">بداية الحجز</span><div class="chips">${slots.map(s => s.free ? chip("start", s.start, clock(s.start)) : `<button type="button" class="chip" disabled>${clock(s.start)}</button>`).join("") || `<p class="muted">مفيش مواعيد فاضلة بالمدة دي في اليوم ده.</p>`}</div></div>
-      <div class="row between"><span class="price num">${money(room.hourly_price * state.hours)}</span><button class="btn" data-book ${state.start ? "" : "disabled"}>${state.start ? "كمّل الحجز" : "اختار ميعاد"}</button></div>
+      <div class="row between"><span class="price num">${money((state.mode === "multi" ? room.multi_price : room.hourly_price) * state.hours)}</span><button class="btn" data-book ${state.start ? "" : "disabled"}>${state.start ? "كمّل الحجز" : "اختار ميعاد"}</button></div>
       <p class="muted small">الدفع في المكان. الحجز بيتأكد لما المكان يوافق عليه.</p>`);
   }
   area.onclick = event => {
     const chip = event.target.closest("[data-key]"), book = event.target.closest("[data-book]");
     if (chip) {
-      state[chip.dataset.key] = chip.dataset.key === "date" ? chip.dataset.value : Number(chip.dataset.value);
+      state[chip.dataset.key] = ["date", "mode"].includes(chip.dataset.key) ? chip.dataset.value : Number(chip.dataset.value);
       const { key, value } = chip.dataset;
       visit.set("pick-" + p.id, state);
       draw().then(() => $(`[data-key="${key}"][data-value="${value}"]`, area)?.focus()).catch(error => toast(error.message, true));
@@ -351,7 +357,7 @@ async function accountPage(view) {
     morph($("#bookings"), bookings.map(b => {
       const missed = b.status === "pending" && b.start_at < Date.now();
       return `<div class="stack" style="gap:4px"><div class="row between"><a href="/place/${b.place_id}" data-go><strong>${esc(b.place_name)}</strong></a><span class="badge ${missed ? "" : b.status}">${missed ? "المكان ما ردش" : BOOKING[b.status]}</span></div>
-      <p>${esc(b.room_name)}، ${dayAndTime(b.start_at)} لحد ${clock(b.end_at)}</p>
+      <p>${esc(b.room_name)}${b.mode === "multi" ? " (مالتي)" : ""}، ${dayAndTime(b.start_at)} لحد ${clock(b.end_at)}</p>
       <div class="row between"><span class="muted small">كود <span class="ltr">${esc(b.code)}</span>، ${money(b.price)}</span>
       ${["pending", "confirmed"].includes(b.status) && b.start_at > Date.now() ? `<button class="btn ghost slim" data-cancel="${b.id}">إلغاء الحجز</button>` : ""}${b.can_review ? `<button class="btn slim" data-review="${b.place_id}">قيّم المكان</button>` : ""}</div></div>`;
     }).join("") || `<p class="muted">لسه ما حجزتش. <a href="/" data-go>شوف الأماكن</a></p>`);

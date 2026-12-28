@@ -161,6 +161,15 @@ ensureColumn("places", "suspended", "INTEGER NOT NULL DEFAULT 0");
 ensureColumn("places", "verified_email", "TEXT DEFAULT ''"); // confirmed by a code, so it is asked for once
 ensureColumn("rooms", "console_type", "TEXT DEFAULT 'PS5'");
 ensureColumn("rooms", "controllers", "INTEGER NOT NULL DEFAULT 2");
+// Two players and a full team often pay different rates. Empty: the room has one price.
+ensureColumn("rooms", "multi_price", "REAL");
+ensureColumn("bookings", "mode", "TEXT NOT NULL DEFAULT 'single'");
+ensureColumn("play_sessions", "mode", "TEXT NOT NULL DEFAULT 'single'");
+// When the rate changes mid-session, carried keeps what was played before rate_since. Empty: one rate since the start.
+ensureColumn("play_sessions", "carried", "REAL NOT NULL DEFAULT 0");
+ensureColumn("play_sessions", "rate_since", "INTEGER");
+ensureColumn("places", "offer", "TEXT NOT NULL DEFAULT ''");
+ensureColumn("places", "offer_until", "TEXT NOT NULL DEFAULT ''"); // the last business day it shows; empty: until removed
 ensureColumn("customers", "name", "TEXT DEFAULT ''");
 ensureColumn("customers", "phone", "TEXT DEFAULT ''");
 ensureColumn("admins", "email", "TEXT");

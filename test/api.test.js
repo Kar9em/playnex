@@ -428,6 +428,59 @@ test("open pages hear about changes that concern them, and only those", async ()
   } finally { all.forEach(s => s.stop()); }
 });
 
+test("single and multi prices, a change of rate, more time and a move to another room", async () => {
+  const a = ok(await owner("POST", "/api/rooms", { name: "مالتي", hourly_price: 60, multi_price: 90 }), 201), b = ok(await owner("POST", "/api/rooms", { name: "سنجل بس", hourly_price: 30, multi_price: "" }), 201);
+  assert.deepEqual([a.multi_price, b.multi_price], [90, null]);
+  assert.equal((await owner("POST", "/api/rooms", { name: "x", hourly_price: 1, multi_price: -5 })).status, 400);
+  assert.equal(ok(await owner("PUT", `/api/rooms/${a.id}`, { controllers: 4 })).multi_price, 90, "an edit without the price keeps it");
+
+  const guest = await customer("multi@example.com"), { days } = ok(await guest("GET", `/api/places/${placeId}/availability`)), date = days[3].date;
+  const [first, , , later] = ok(await guest("GET", `/api/places/${placeId}/availability?room=${a.id}&date=${date}&hours=1`)).slots;
+  const who = { placeId, date, hours: 1, name: "منى", phone: "01055555555", mode: "multi" };
+  assert.equal(ok(await guest("POST", "/api/customer/bookings", { ...who, room: a.id, start: first.start }), 201).price, 90);
+  assert.equal(ok(await guest("POST", "/api/customer/bookings", { ...who, room: b.id, start: later.start }), 201).price, 30, "no multi price in that room");
+
+  ok(await owner("POST", `/api/rooms/${a.id}/session`, { mode: "multi", planned_minutes: 60 }), 201);
+  const live = async id => ok(await owner("GET", "/api/owner/board")).rooms.find(r => r.id === id).session;
+  const session = await live(a.id), url = `/api/sessions/${session.id}`, HOUR = 3600000;
+  assert.deepEqual([session.mode, session.hourly_price], ["multi", 90]);
+  const back = ms => db.prepare("UPDATE play_sessions SET started_at=started_at-@ms,rate_since=rate_since-@ms WHERE id=@id").run({ ms, id: session.id });
+  const time = async () => ok(await owner("GET", `${url}/bill`)).time_amount, near = (n, want) => assert.ok(Math.abs(n - want) <= 3, `${n} is not about ${want}`);
+  back(HOUR);
+  ok(await owner("POST", `${url}/mode`, { mode: "single" }));
+  near(await time(), 90);
+  back(HOUR);
+  near(await time(), 150);
+  assert.equal((await owner("POST", `${url}/move`, { room_id: a.id })).status, 409);
+  assert.equal((await stranger("POST", `${url}/move`, { room_id: b.id })).status, 401);
+  ok(await owner("POST", `${url}/move`, { room_id: b.id }));
+  assert.equal(await live(a.id), null);
+  assert.equal((await owner("POST", `${url}/mode`, { mode: "multi" })).status, 400);
+  back(HOUR);
+  near(await time(), 180);
+
+  ok(await owner("POST", `${url}/time`, { minutes: 30 }));
+  assert.equal((await live(b.id)).planned_minutes, 90);
+  assert.equal((await owner("POST", `${url}/time`, { minutes: 5 })).status, 400);
+  ok(await owner("POST", `${url}/time`, { minutes: "" }));
+  assert.equal((await live(b.id)).planned_minutes, null);
+  assert.equal((await owner("POST", `${url}/time`, { minutes: 30 })).status, 409);
+  ok(await owner("POST", `${url}/end`, {}));
+  assert.deepEqual(ok(await owner("GET", "/api/owner/board")).rooms.filter(r => [a.id, b.id].includes(r.id)).map(r => r.status), ["available", "available"]);
+});
+
+test("an offer shows to visitors until its last day", async () => {
+  const seen = async () => ok(await stranger("GET", `/api/places/${placeId}`)).offer, today = time.businessDate();
+  ok(await owner("PUT", "/api/owner/offer", { offer: "ساعتين والتالتة هدية", offer_until: today }));
+  assert.equal(await seen(), "ساعتين والتالتة هدية");
+  assert.equal((await owner("PUT", "/api/owner/offer", { offer: "x", offer_until: time.addDays(today, -1) })).status, 400);
+  db.prepare("UPDATE places SET offer_until=? WHERE id=?").run(time.addDays(today, -1), placeId);
+  assert.equal(await seen(), "");
+  assert.equal(ok(await owner("GET", "/api/me")).offer, "ساعتين والتالتة هدية", "the owner still sees it");
+  ok(await owner("PUT", "/api/owner/offer", { offer: "" }));
+  assert.equal(await seen(), "");
+});
+
 test("admin can hide and delete a place", async () => {
   ok(await admin("PUT", `/api/admin/places/${placeId}`, { suspended: true }));
   assert.equal((await stranger("GET", `/api/places/${placeId}`)).status, 404);

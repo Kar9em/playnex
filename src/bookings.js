@@ -1,6 +1,7 @@
 const crypto = require("crypto");
 const db = require("./db");
 const { MINUTE, addDays, cairoDate, cairoToEpoch, isDate, openWindow, currentBusinessDate } = require("./time");
+const { rateOf } = require("./places");
 const { fail } = require("./util");
 
 const STEP = 30;
@@ -44,11 +45,11 @@ function readRequest(place, input) {
   const room = db.prepare("SELECT * FROM rooms WHERE id=? AND place_id=?").get(Number(input.room), place.id);
   if (!room) fail(404, "الروم غير موجودة.");
   if (!isDate(String(input.date)) || !bookableDays(place).some(d => d.date === input.date)) fail(400, "اختار يوم خلال أسبوعين من النهارده.");
-  return { hours, room, date: input.date };
+  return { hours, room, date: input.date, mode: input.mode === "multi" && room.multi_price !== null ? "multi" : "single" };
 }
 
 const create = db.transaction((place, customerId, input, { name, phone, note }) => {
-  const { hours, room, date } = readRequest(place, input);
+  const { hours, room, date, mode } = readRequest(place, input);
   const now = Date.now(), start = Number(input.start);
   const slot = slots(place, room, date, hours, now).find(s => s.start === start);
   if (!slot) fail(400, "الميعاد ده خارج مواعيد المكان أو عدى خلاص.");
@@ -56,8 +57,8 @@ const create = db.transaction((place, customerId, input, { name, phone, note }) 
   const upcoming = db.prepare(`SELECT COUNT(*) AS n FROM bookings WHERE customer_id=@customerId AND end_at>@now AND ${HOLDING}`).get({ customerId, now }).n;
   if (upcoming >= MAX_UPCOMING) fail(409, `عندك ${MAX_UPCOMING} حجوزات جاية. الغي واحد منهم أو استنى لما يخلص.`);
   const code = crypto.randomBytes(4).toString("hex").toUpperCase();
-  const id = db.prepare(`INSERT INTO bookings(code,place_id,room_id,room_name,customer_id,customer_name,customer_phone,start_at,end_at,price,note,created_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, place.id, room.id, room.name, customerId, name, phone, start, start + hours * 60 * MINUTE, room.hourly_price * hours, note, now).lastInsertRowid;
+  const id = db.prepare(`INSERT INTO bookings(code,place_id,room_id,room_name,customer_id,customer_name,customer_phone,start_at,end_at,price,mode,note,created_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, place.id, room.id, room.name, customerId, name, phone, start, start + hours * 60 * MINUTE, rateOf(room, mode) * hours, mode, note, now).lastInsertRowid;
   return db.prepare("SELECT * FROM bookings WHERE id=?").get(id);
 });
 

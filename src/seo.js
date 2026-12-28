@@ -69,7 +69,7 @@ function place(id) {
       address: { "@type": "PostalAddress", streetAddress: p.address || undefined, addressLocality: p.area || undefined, addressRegion: p.governorate || undefined, addressCountry: "EG" }
     },
     body: `<div class="stack"><h1>${esc(p.name)}</h1><p>${esc(summary(p))}</p>${p.description ? `<p>${esc(p.description)}</p>` : ""}${address ? `<p>${esc(address)}</p>` : ""}
-    <h2>الرومات</h2><div class="lines">${p.rooms.map(r => `<p>${esc(r.name)}: ${r.hourly_price} جنيه للساعة</p>`).join("")}</div></div>`
+    <h2>الرومات</h2><div class="lines">${p.rooms.map(r => `<p>${esc(r.name)}: ${r.hourly_price} جنيه للساعة${r.multi_price === null ? "" : `، والمالتي ${r.multi_price} جنيه`}</p>`).join("")}</div></div>`
   });
 }
 

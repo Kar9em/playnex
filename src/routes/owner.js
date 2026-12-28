@@ -2,9 +2,9 @@ const router = require("express").Router();
 const bcrypt = require("bcryptjs");
 const db = require("../db");
 const { isDuplicate } = require("../sqlite");
-const { GOVERNORATES, CONSOLES, ROOM_FIELDS, ownerPlace } = require("../places");
+const { GOVERNORATES, CONSOLES, ROOM_FIELDS, rateOf, ownerPlace } = require("../places");
 const { HOLDING } = require("../bookings");
-const { MINUTE, DAY } = require("../time");
+const { MINUTE, DAY, isDate, businessDate } = require("../time");
 const { sendCode, checkCode } = require("../codes");
 const { tellCustomer, ownerSeen } = require("../notify");
 const { logoUpload, photoUpload, saveImages, removeFile, UPLOAD_DIR } = require("../uploads");
@@ -90,6 +90,12 @@ router.put("/place", owner, wrap((req, res) => {
   }
   res.json(ownerPlace(id));
 }));
+router.put("/owner/offer", owner, wrap((req, res) => {
+  const text = clean(req.body.offer).slice(0, 140), until = clean(req.body.offer_until);
+  if (text && until && (!isDate(until) || until < businessDate())) fail(400, "آخر يوم للعرض لازم يكون النهارده أو بعده.");
+  db.prepare("UPDATE places SET offer=?,offer_until=? WHERE id=?").run(text, text ? until : "", req.session.placeId);
+  res.json({ success: true });
+}));
 router.post("/place/logo", owner, logoUpload, wrap((req, res) => {
   if (!req.file) fail(400, "اختر صورة PNG أو JPG أو WEBP أقل من 2MB");
   const [file] = saveImages([req.file], UPLOAD_DIR, "logo");
@@ -114,22 +120,24 @@ router.delete("/place/photos/:id", owner, wrap((req, res) => {
 const ownRoom = req => db.prepare("SELECT * FROM rooms WHERE id=? AND place_id=?").get(req.params.id, req.session.placeId) || fail(404, "الروم غير موجودة");
 const openSession = roomId => db.prepare("SELECT * FROM play_sessions WHERE room_id=? AND ended_at IS NULL").get(roomId);
 function readRoom(input, base) {
-  const room = { ...base, ...Object.fromEntries(["name", "hourly_price", "status", "console_type", "controllers"].filter(k => input[k] !== undefined).map(k => [k, input[k]])) };
+  const room = { ...base, ...Object.fromEntries(["name", "hourly_price", "multi_price", "status", "console_type", "controllers"].filter(k => input[k] !== undefined).map(k => [k, input[k]])) };
   room.name = clean(room.name).slice(0, 60); room.controllers = Number(room.controllers);
   room.hourly_price = clean(room.hourly_price) === "" ? NaN : Number(room.hourly_price);
+  room.multi_price = clean(room.multi_price) === "" ? null : Number(room.multi_price);
+  if (room.multi_price !== null && !(room.multi_price >= 0 && room.multi_price <= 100000)) fail(400, "سعر المالتي غير صحيح.");
   if (!room.name || !Number.isFinite(room.hourly_price) || room.hourly_price < 0 || !["available", "occupied"].includes(room.status) ||
     !CONSOLES.includes(room.console_type) || !Number.isInteger(room.controllers) || room.controllers < 1 || room.controllers > 8) fail(400, "بيانات الروم غير صحيحة");
   return room;
 }
 router.post("/rooms", owner, wrap((req, res) => {
   const r = readRoom(req.body, { status: "available", console_type: "PS5", controllers: 2 });
-  const id = db.prepare("INSERT INTO rooms(place_id,name,console_type,controllers,hourly_price,status) VALUES(?,?,?,?,?,?)").run(req.session.placeId, r.name, r.console_type, r.controllers, r.hourly_price, r.status).lastInsertRowid;
+  const id = db.prepare("INSERT INTO rooms(place_id,name,console_type,controllers,hourly_price,multi_price,status) VALUES(?,?,?,?,?,?,?)").run(req.session.placeId, r.name, r.console_type, r.controllers, r.hourly_price, r.multi_price, r.status).lastInsertRowid;
   res.status(201).json(db.prepare(`SELECT ${ROOM_FIELDS} FROM rooms WHERE id=?`).get(id));
 }));
 router.put("/rooms/:id", owner, wrap((req, res) => {
   const old = ownRoom(req), r = readRoom(req.body, old);
   if (r.status === "available" && openSession(old.id)) fail(409, "الروم فيها جلسة شغالة. انهي الجلسة الأول.");
-  db.prepare("UPDATE rooms SET name=?,console_type=?,controllers=?,hourly_price=?,status=? WHERE id=?").run(r.name, r.console_type, r.controllers, r.hourly_price, r.status, old.id);
+  db.prepare("UPDATE rooms SET name=?,console_type=?,controllers=?,hourly_price=?,multi_price=?,status=? WHERE id=?").run(r.name, r.console_type, r.controllers, r.hourly_price, r.multi_price, r.status, old.id);
   res.json(db.prepare(`SELECT ${ROOM_FIELDS} FROM rooms WHERE id=?`).get(old.id));
 }));
 router.delete("/rooms/:id", owner, wrap((req, res) => {
@@ -143,16 +151,17 @@ router.delete("/rooms/:id", owner, wrap((req, res) => {
 const itemsOf = sessionId => db.prepare("SELECT id,name,price,qty FROM session_items WHERE session_id=? ORDER BY id").all(sessionId);
 function bill(session, now = Date.now()) {
   const minutes = Math.max(1, Math.ceil((now - session.started_at) / MINUTE));
-  const time = Math.round(minutes / 60 * session.hourly_price);
+  const current = session.rate_since === null ? minutes : Math.max(0, Math.ceil((now - session.rate_since) / MINUTE));
+  const time = Math.round(session.carried + current / 60 * session.hourly_price);
   const items = itemsOf(session.id).reduce((sum, item) => sum + item.price * item.qty, 0);
   return { minutes, time_amount: time, items_amount: items, total: time + items };
 }
-const BOOKING_FIELDS = "id,code,room_id,room_name,customer_name,customer_phone,start_at,end_at,price,note,status";
+const BOOKING_FIELDS = "id,code,room_id,room_name,customer_name,customer_phone,start_at,end_at,price,mode,note,status";
 /** Everything the daily board shows, in one request that the page repeats. */
 router.get("/owner/board", owner, (req, res) => {
   const place = req.session.placeId, now = Date.now();
   ownerSeen(place);
-  const sessions = db.prepare("SELECT s.id,s.room_id,s.booking_id,s.hourly_price,s.planned_minutes,s.started_at,b.customer_name FROM play_sessions s LEFT JOIN bookings b ON b.id=s.booking_id WHERE s.place_id=? AND s.ended_at IS NULL").all(place);
+  const sessions = db.prepare("SELECT s.id,s.room_id,s.booking_id,s.hourly_price,s.mode,s.carried,s.rate_since,s.planned_minutes,s.started_at,b.customer_name FROM play_sessions s LEFT JOIN bookings b ON b.id=s.booking_id WHERE s.place_id=? AND s.ended_at IS NULL").all(place);
   res.json({
     now,
     rooms: db.prepare(`SELECT ${ROOM_FIELDS} FROM rooms WHERE place_id=? ORDER BY id`).all(place).map(room => {
@@ -169,21 +178,50 @@ router.get("/owner/history", owner, (req, res) => res.json({
   sessions: db.prepare("SELECT id,room_name,started_at,ended_at,time_amount,items_amount,total FROM play_sessions WHERE place_id=? AND ended_at IS NOT NULL ORDER BY ended_at DESC LIMIT 50").all(req.session.placeId)
 }));
 
-const start = db.transaction((placeId, room, booking, planned) => {
+const modeIn = (room, mode) => mode === "multi" && room.multi_price !== null ? "multi" : "single";
+const start = db.transaction((placeId, room, booking, planned, mode) => {
   if (openSession(room.id)) fail(409, "الروم فيها جلسة شغالة بالفعل.");
-  db.prepare("INSERT INTO play_sessions(place_id,room_id,room_name,booking_id,hourly_price,planned_minutes,started_at) VALUES(?,?,?,?,?,?,?)")
-    .run(placeId, room.id, room.name, booking?.id ?? null, room.hourly_price, planned, Date.now());
+  db.prepare("INSERT INTO play_sessions(place_id,room_id,room_name,booking_id,hourly_price,mode,planned_minutes,started_at) VALUES(?,?,?,?,?,?,?,?)")
+    .run(placeId, room.id, room.name, booking?.id ?? null, rateOf(room, mode), modeIn(room, mode), planned, Date.now());
   db.prepare("UPDATE rooms SET status='occupied' WHERE id=?").run(room.id);
 });
 router.post("/rooms/:id/session", owner, wrap((req, res) => {
   const room = ownRoom(req), planned = req.body.planned_minutes ? Number(req.body.planned_minutes) : null;
   if (planned !== null && (!Number.isInteger(planned) || planned < 15 || planned > 1440)) fail(400, "مدة الجلسة غير صحيحة.");
-  start.immediate(req.session.placeId, room, null, planned);
+  start.immediate(req.session.placeId, room, null, planned, req.body.mode);
   res.status(201).json({ success: true });
 }));
 
 const liveSession = req => db.prepare("SELECT * FROM play_sessions WHERE id=? AND place_id=? AND ended_at IS NULL").get(req.params.id, req.session.placeId) || fail(404, "الجلسة غير موجودة أو انتهت.");
 router.get("/sessions/:id/bill", owner, wrap((req, res) => res.json(bill(liveSession(req)))));
+/** From now on the session is charged as this room and mode; what was played so far keeps its price. */
+function changeRate(session, room, mode, now = Date.now()) {
+  const carried = session.carried + (now - (session.rate_since ?? session.started_at)) / (60 * MINUTE) * session.hourly_price;
+  db.prepare("UPDATE play_sessions SET room_id=?,room_name=?,mode=?,hourly_price=?,carried=?,rate_since=? WHERE id=?").run(room.id, room.name, modeIn(room, mode), rateOf(room, mode), carried, now, session.id);
+}
+router.post("/sessions/:id/mode", owner, wrap((req, res) => {
+  const session = liveSession(req), { mode } = req.body, room = db.prepare("SELECT * FROM rooms WHERE id=?").get(session.room_id);
+  if (!["single", "multi"].includes(mode) || (mode === "multi" && room.multi_price === null)) fail(400, "الروم دي ملهاش سعر مالتي.");
+  if (mode !== session.mode) changeRate(session, room, mode);
+  res.json({ success: true });
+}));
+router.post("/sessions/:id/move", owner, wrap((req, res) => {
+  db.transaction(() => {
+    const session = liveSession(req), room = db.prepare("SELECT * FROM rooms WHERE id=? AND place_id=?").get(Number(req.body.room_id), req.session.placeId) || fail(404, "الروم غير موجودة");
+    if (room.id === session.room_id || room.status !== "available" || openSession(room.id)) fail(409, "الروم دي مش فاضية. اختار روم تانية.");
+    changeRate(session, room, session.mode);
+    db.prepare("UPDATE rooms SET status='available' WHERE id=?").run(session.room_id);
+    db.prepare("UPDATE rooms SET status='occupied' WHERE id=?").run(room.id);
+  }).immediate();
+  res.json({ success: true });
+}));
+router.post("/sessions/:id/time", owner, wrap((req, res) => {
+  const session = liveSession(req), add = Number(req.body.minutes);
+  if (session.planned_minutes === null) fail(409, "الجلسة وقتها مفتوح أصلاً.");
+  if (clean(req.body.minutes) !== "" && (!Number.isInteger(add) || add < 15 || session.planned_minutes + add > 1440)) fail(400, "مدة الجلسة غير صحيحة.");
+  db.prepare("UPDATE play_sessions SET planned_minutes=? WHERE id=?").run(clean(req.body.minutes) === "" ? null : session.planned_minutes + add, session.id);
+  res.json({ success: true });
+}));
 router.post("/sessions/:id/items", owner, wrap((req, res) => {
   const session = liveSession(req);
   db.transaction(() => {
@@ -221,7 +259,7 @@ router.post("/owner/bookings/:id/:action", owner, wrap((req, res) => {
   if (action === "start") {
     if (booking.status !== "confirmed") fail(409, "أكد الحجز الأول.");
     const room = db.prepare("SELECT * FROM rooms WHERE id=?").get(booking.room_id) || fail(404, "الروم غير موجودة");
-    start.immediate(req.session.placeId, room, booking, Math.round((booking.end_at - booking.start_at) / MINUTE));
+    start.immediate(req.session.placeId, room, booking, Math.round((booking.end_at - booking.start_at) / MINUTE), booking.mode);
     return res.json({ success: true });
   }
   const [from, to] = (Object.hasOwn(NEXT, action) && NEXT[action]) || fail(400, "إجراء غير صالح.");

@@ -1,13 +1,14 @@
 const db = require("./db");
-const { currentBusinessDate } = require("./time");
+const { currentBusinessDate, businessDate } = require("./time");
 
 const GOVERNORATES = ["القاهرة", "الجيزة", "القليوبية", "الإسكندرية", "البحيرة", "مطروح", "كفر الشيخ", "الدقهلية", "الغربية", "المنوفية", "الشرقية", "دمياط", "بورسعيد", "الإسماعيلية", "السويس", "شمال سيناء", "جنوب سيناء", "الفيوم", "بني سويف", "المنيا", "أسيوط", "سوهاج", "قنا", "الأقصر", "أسوان", "البحر الأحمر", "الوادي الجديد"];
 const CONSOLES = ["PS5", "PS4", "PS3", "Other"];
-const ROOM_FIELDS = "id,name,console_type,controllers,hourly_price,status";
-const PUBLIC_FIELDS = "p.id,p.name,p.type,p.logo,p.phone,p.secondary_phone,p.governorate,p.area,p.address,p.description,p.opening_hours,p.open_minute,p.close_minute,p.closed_days,p.booking_enabled,p.maps_url,p.social_url";
+const ROOM_FIELDS = "id,name,console_type,controllers,hourly_price,multi_price,status";
+const PUBLIC_FIELDS = "p.id,p.name,p.type,p.logo,p.phone,p.secondary_phone,p.governorate,p.area,p.address,p.description,p.opening_hours,p.open_minute,p.close_minute,p.closed_days,p.booking_enabled,p.maps_url,p.social_url,p.offer,p.offer_until";
 
 // Which rooms are free right now is the owner's business, so visitors never get the status.
 const withoutStatus = ({ status: _status, ...room }) => room;
+const rateOf = (room, mode) => mode === "multi" && room.multi_price !== null ? room.multi_price : room.hourly_price;
 const roomsOf = placeId => db.prepare(`SELECT ${ROOM_FIELDS} FROM rooms WHERE place_id=? ORDER BY id`).all(placeId);
 const photosOf = placeId => db.prepare("SELECT id,url FROM place_photos WHERE place_id=? ORDER BY id").all(placeId);
 
@@ -17,6 +18,12 @@ const present = place => ({
   ...place, maps_url: safeLink(place.maps_url), social_url: safeLink(place.social_url),
   open_now: place.open_minute === null || place.close_minute === null ? null : currentBusinessDate(place) !== null
 });
+
+/** Visitors never get an offer that has ended. */
+const presentToVisitors = place => {
+  const over = place.offer_until && place.offer_until < businessDate();
+  return { ...present(place), offer: over ? "" : place.offer, offer_until: over ? "" : place.offer_until };
+};
 
 const LISTED = "FROM places p JOIN business_applications b ON b.place_id=p.id AND b.status='approved' WHERE p.suspended=0";
 const RATING = "(SELECT ROUND(AVG(rating),1) FROM reviews WHERE place_id=p.id) AS rating,(SELECT COUNT(*) FROM reviews WHERE place_id=p.id) AS review_count";
@@ -28,7 +35,7 @@ function listPlaces() {
     rooms.get(place_id).push(withoutStatus(room));
   }
   return db.prepare(`SELECT ${PUBLIC_FIELDS},${RATING} ${LISTED} ORDER BY p.id DESC`).all()
-    .map(place => ({ ...present(place), rooms: rooms.get(place.id) || [] }));
+    .map(place => ({ ...presentToVisitors(place), rooms: rooms.get(place.id) || [] }));
 }
 
 // Anyone signed in may rate a place, so a rating says whether its author has finished a booking there.
@@ -40,7 +47,7 @@ function placeDetails(id) {
   const place = listedPlace(id);
   if (!place) return null;
   return {
-    ...present(place), rooms: roomsOf(place.id).map(withoutStatus), photos: photosOf(place.id),
+    ...presentToVisitors(place), rooms: roomsOf(place.id).map(withoutStatus), photos: photosOf(place.id),
     reviews: db.prepare(`SELECT r.author,r.rating,r.comment,r.created_at,${VISITED} FROM reviews r WHERE r.place_id=? ORDER BY r.id DESC LIMIT 50`).all(place.id)
   };
 }
@@ -52,4 +59,4 @@ function ownerPlace(id) {
   return { ...present(place), rooms: roomsOf(id), photos: photosOf(id) };
 }
 
-module.exports = { GOVERNORATES, CONSOLES, ROOM_FIELDS, VISITED, roomsOf, listPlaces, listedPlace, placeDetails, ownerPlace };
+module.exports = { GOVERNORATES, CONSOLES, ROOM_FIELDS, VISITED, rateOf, roomsOf, listPlaces, listedPlace, placeDetails, ownerPlace };
