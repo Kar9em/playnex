@@ -5,6 +5,7 @@ const fs = require("fs");
 const path = require("path");
 const db = require("./db");
 const { ROOT } = require("./config");
+const { version } = require("../package.json");
 
 const MAX_STREAMS = 2000, HEARTBEAT = 25000;
 const streams = new Set();
@@ -20,7 +21,7 @@ function stream(req, res) {
   const { watch } = req.query, mine = watch === "mine", { placeId, customerId, adminId, adminUntil } = req.session;
   const entry = { res, watch: watch === "public" ? "public" : Number(watch) || null, placeId: mine && placeId, customerId: mine && customerId, admin: watch === "admin" && adminId && adminUntil > Date.now() };
   res.set({ "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no" });
-  res.write(`retry: 3000\nevent: build\ndata: ${BUILD}\n\n`);
+  res.write(`retry: 3000\nid: ${version}\nevent: build\ndata: ${BUILD}\n\n`);
   streams.add(entry);
   res.on("close", () => streams.delete(entry));
 }

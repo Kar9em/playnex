@@ -48,8 +48,10 @@ function forgetVisitor() {
   device.set("email", null); device.set("owner", null);
   try { for (const key of Object.keys(sessionStorage)) if (key.startsWith("playnex-")) sessionStorage.removeItem(key); } catch { /* Nothing stored. */ }
 }
+const drafted = new WeakSet();
 /** Keeps what is typed in a form through a refresh, except passwords, codes and files. */
 function keepDraft(form, key) {
+  drafted.add(form);
   const name = "draft-" + key, draft = visit.get(name) || {};
   const plain = el => el.name && !["password", "file", "hidden"].includes(el.type) && el.name !== "code";
   for (const el of form.elements) {
@@ -96,15 +98,8 @@ function morphChildren(from, to) {
 
 /** Runs refresh as soon as the server says something changed, when the page is looked at again, and every 30 seconds
  *  for what only time changes or in case the connection is down. Returns what stops it. See src/live.js for watch. */
-let pageBuild = null, newBuild = false;
 function stayLive(watch, refresh) {
   let source = null, soon = null, busy = false, again = false, stopped = false, last = 0;
-  // The page's own files changed: load them, but never over an open dialog, typing or a chosen file.
-  const update = () => {
-    const writing = document.querySelector("dialog[open]") || document.activeElement?.matches("input,textarea,select") ||
-      [...document.querySelectorAll("textarea")].some(t => t.value !== t.defaultValue) || [...document.querySelectorAll("input[type=file]")].some(i => i.files.length);
-    if (newBuild && !writing) location.reload();
-  };
   const now = async () => {
     soon = null;
     if (stopped || document.hidden) return;
@@ -121,12 +116,12 @@ function stayLive(watch, refresh) {
     let opened = false;
     source.onopen = () => { if (opened) ask(); opened = true; }; // something may have changed while it was down
     source.onmessage = ask;
-    source.addEventListener("build", ({ data }) => { pageBuild ||= data; newBuild = data !== pageBuild; update(); });
+    source.addEventListener("build", ({ data, lastEventId }) => updates.report(lastEventId, data));
   };
   // A hidden page holds no connection, which also lets the server rest.
   const seen = () => { if (document.hidden) { source?.close(); source = null; } else { connect(); ask(); } };
   document.addEventListener("visibilitychange", seen);
-  const timer = setInterval(() => { if (!document.hidden) { connect(); ask(); update(); } }, 30000);
+  const timer = setInterval(() => { if (!document.hidden) { connect(); ask(); updates.check(); } }, 30000);
   if (!document.hidden) connect();
   return () => { stopped = true; source?.close(); clearInterval(timer); clearTimeout(soon); document.removeEventListener("visibilitychange", seen); };
 }
@@ -144,11 +139,13 @@ function toast(message, bad = false) {
   toastTimer = setTimeout(() => box.hidePopover(), bad ? 6000 : 3500);
 }
 
+let running = 0; // actions under way, which a reload would cut off
 /** Runs an action from a button: no double clicks, and any error is shown. */
 async function run(button, action) {
   if (button?.disabled) return;
   if (button) button.disabled = true;
-  try { return await action(); } catch (error) { toast(error.message, true); } finally { if (button) button.disabled = false; }
+  running++;
+  try { return await action(); } catch (error) { toast(error.message, true); } finally { running--; if (button) button.disabled = false; }
 }
 
 function fieldHtml(f) {

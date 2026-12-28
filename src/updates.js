@@ -1,0 +1,30 @@
+// What each version brought, newest first. Open pages show it in the "update available" message (public/updates.js).
+// Every version in package.json needs an entry here. A version with no items reaches open pages without a message.
+// for: "all", "owner" (people running a place) or "customer" (also visitors who have not signed in).
+const RELEASES = [
+  { version: "2.10.0", items: [
+    { for: "all", text: "رسالة زي دي هتظهرلك مع كل تحديث، تقولك إيه الجديد وتحدّث بضغطة واحدة. وتقدر تأجلها وتكمّل شغلك." }
+  ] },
+  { version: "2.9.1", items: [] },
+  { version: "2.9.0", items: [
+    { for: "owner", text: "سعر سنجل وسعر مالتي لكل روم." },
+    { for: "owner", text: "زوّد وقت الجلسة، أو انقلها لروم تانية وهي شغالة." },
+    { for: "owner", text: "اكتب عرض يظهر للعملاء على صفحة مكانك." }
+  ] }
+];
+
+const newer = (a, b) => {
+  const [x, y] = [a, b].map(v => v.split(".").map(Number)), i = x.findIndex((n, at) => n !== y[at]);
+  return i >= 0 && x[i] > y[i];
+};
+
+/** The news since a version, for this visitor; the admin sees everyone's. Without a version, someone signed in was here
+ *  before versions were remembered and gets the last two, and anyone else is new here and gets none. */
+function news(req, res) {
+  const { placeId, customerId, adminUntil } = req.session, since = String(req.query.since || "");
+  const admin = adminUntil > Date.now(), who = placeId ? "owner" : "customer";
+  const releases = /^\d+\.\d+\.\d+$/.test(since) ? RELEASES.filter(r => newer(r.version, since)) : placeId || customerId || admin ? RELEASES.filter(r => r.items.length).slice(0, 2) : [];
+  res.json(releases.flatMap(r => r.items).filter(i => admin || i.for === "all" || i.for === who).map(i => i.text));
+}
+
+module.exports = { RELEASES, news };

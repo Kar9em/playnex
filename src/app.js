@@ -8,6 +8,7 @@ const google = require("./google");
 const { SqliteStore, MAX_AGE } = require("./session-store");
 const seo = require("./seo");
 const live = require("./live");
+const updates = require("./updates");
 const { limit, signOut, HttpError } = require("./util");
 
 const app = express();
@@ -35,6 +36,7 @@ app.use("/api", limit("api", 600, 60000), express.json({ limit: "200kb" }), sess
 }));
 app.use("/api", live.announce);
 app.get("/api/live", live.stream);
+app.get("/api/updates", updates.news);
 // data_since shows from outside whether the data outlives a restart.
 const started = new Date().toISOString();
 app.get("/api/health", (_req, res) => res.json({ version: require("../package.json").version, started_at: started, data_since: fs.statSync(path.join(config.DATA_DIR, "playstation.db")).birthtime }));

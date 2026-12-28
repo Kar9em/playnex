@@ -414,7 +414,7 @@ test("open pages hear about changes that concern them, and only those", async ()
   const all = [page, elsewhere, mine, quiet, hers];
   try {
     await new Promise(done => setTimeout(done, 60));
-    assert.match(page.text, /event: build\ndata: [a-f0-9]{12}/);
+    assert.match(page.text, /id: \d+\.\d+\.\d+\nevent: build\ndata: [a-f0-9]{12}/);
     ok(await fan("POST", "/api/customer/reviews", { placeId, name: "Mona", rating: 5 }), 201);
     assert.deepEqual(await Promise.all(all.map(heard)), [1, 0, 1, 0, 0]);
     // A chat reaches both sides and no public page.
@@ -479,6 +479,23 @@ test("an offer shows to visitors until its last day", async () => {
   assert.equal(ok(await owner("GET", "/api/me")).offer, "ساعتين والتالتة هدية", "the owner still sees it");
   ok(await owner("PUT", "/api/owner/offer", { offer: "" }));
   assert.equal(await seen(), "");
+});
+
+test("each visitor hears the news of a version that is meant for them", async () => {
+  const { RELEASES } = require("../src/updates"), { version } = require("../package.json");
+  assert.equal(RELEASES[0].version, version, "src/updates.js needs an entry for this version, even one with no items");
+  const visitor = client(), fan = await customer("news@example.com"), real = [...RELEASES];
+  const item = (who, text) => ({ for: who, text });
+  RELEASES.splice(0, RELEASES.length, { version: "2.10.0", items: [item("owner", "o10"), item("customer", "c10")] }, { version: "2.9.1", items: [] }, { version: "2.9.0", items: [item("all", "a9")] });
+  try {
+    const news = async (call, since) => ok(await call("GET", `/api/updates?since=${since}`));
+    assert.deepEqual(await news(owner, "2.8.0"), ["o10", "a9"]);
+    assert.deepEqual(await news(fan, "2.9.0"), ["c10"], "2.10 comes after 2.9");
+    assert.deepEqual(await news(visitor, "2.9.1"), ["c10"]);
+    assert.deepEqual(await news(admin, "2.9.0"), ["o10", "c10"]);
+    assert.deepEqual(await news(owner, "2.10.0"), []);
+    assert.deepEqual([await news(owner, ""), await news(visitor, ""), await news(visitor, "x")], [["o10", "a9"], [], []], "the last two versions with news, for those signed in");
+  } finally { RELEASES.splice(0, RELEASES.length, ...real); }
 });
 
 test("admin can hide and delete a place", async () => {
