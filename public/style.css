@@ -30,7 +30,7 @@ button:disabled { opacity: .5; cursor: default; }
 header { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); }
 .nav { min-height: 68px; padding-block: 10px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
 .brand { font-weight: 900; font-size: 23px; color: var(--text); text-decoration: none; direction: ltr; }
-.brand b { color: var(--cyan); }
+.brand img { display: block; height: 36px; width: auto; }
 footer { border-top: 1px solid var(--line); padding: 20px; color: var(--muted); font-size: 14px; text-align: center; justify-content: center; }
 
 .btn { display: inline-block; border: 1px solid transparent; border-radius: 10px; padding: 8px 18px; background: #1c66e0; color: #fff; font-weight: 700; text-align: center; text-decoration: none; }
