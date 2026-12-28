@@ -20,6 +20,11 @@ test("the Gmail relay carries codes, and its failures are reported", async () =>
   const sent = await mail.deliverCode("a@example.com", "123456");
   assert.equal(sent.devCode, undefined);
   assert.deepEqual([seen[1].to, seen[1].secret, seen[1].text.includes("123456")], ["a@example.com", "s".repeat(40), true]);
+  assert.equal(seen[1].name, "Pausa");
+  assert.match(seen[1].html, /123456/);
+  mail.notify("b@example.com", "حجز <1>", `رسالة من <b>${"س"}</b>`);
+  while (seen.length < 3) await new Promise(done => setTimeout(done, 5));
+  assert.match(seen[2].html, /&lt;1&gt;[\s\S]*&lt;b&gt;/);
   reply = { ok: false, error: "wrong secret" };
   await assert.rejects(mail.deliverCode("a@example.com", "123456"), /wrong secret/);
   reply = "<html>";

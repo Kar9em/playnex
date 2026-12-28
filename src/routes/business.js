@@ -46,11 +46,13 @@ async function tellAdmin(id) {
   const link = decision => `${config.appBaseUrl}/api/business/decision?token=${token}&decision=${decision}`;
   const aiText = ai ? `${ai.recommendation} | ${ai.score}/100 | ${ai.summary}` : "غير متاح، يلزم فحص يدوي.";
   const facts = [["المكان", row.place_name], ["النوع", row.type === "cafe" ? "كافيه" : "مركز بلايستيشن"], ["البريد", row.business_email], ["الهاتف", row.phone], ["العنوان", row.address], ["تقييم Gemini المساعد", aiText]];
-  const button = (label, url, color) => `<a href="${url}" style="display:inline-block;padding:12px 26px;background:${color};color:#fff;text-decoration:none;border-radius:9px;font-weight:bold;margin:8px 0 8px 8px">${label}</a>`;
   await mail.send({
     to: config.adminEmail, subject: `Pausa: طلب توثيق جديد - ${row.place_name.replace(/[\r\n]/g, " ")}`,
     text: `${facts.map(f => f.join(": ")).join("\n")}\nاعتماد: ${link("approved")}\nرفض: ${link("rejected")}`,
-    html: mail.layout(`${facts.map(([k, v]) => `<p style="margin:4px 0">${k}: ${escapeHtml(v)}</p>`).join("")}<p>الصور في صفحة الإدارة: ${escapeHtml(config.appBaseUrl)}/admin</p>${button("YES — اعتماد", link("approved"), "#16805a")}${button("NO — رفض", link("rejected"), "#a8324a")}<p style="font-size:12px">الروابط صالحة 48 ساعة وتستخدم مرة واحدة.</p>`)
+    html: mail.layout({
+      title: `طلب توثيق جديد: ${row.place_name}`,
+      body: `${facts.map(([k, v]) => `<p style="margin:4px 0"><span style="color:#6b7285">${k}:</span> ${escapeHtml(v)}</p>`).join("")}<p>الصور في <a href="${escapeHtml(config.appBaseUrl)}/admin" style="color:#6b3ff0">صفحة الإدارة</a>.</p>${mail.button("اعتماد", link("approved"), "#16805a")}${mail.button("رفض", link("rejected"), "#a8324a")}<p style="margin:8px 0 0;font-size:12px;color:#6b7285">الروابط صالحة 48 ساعة وتستخدم مرة واحدة.</p>`
+    })
   });
 }
 

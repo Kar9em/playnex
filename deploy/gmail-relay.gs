@@ -21,7 +21,7 @@ function doPost(e) {
     if (!secret) return reply({ ok: false, error: "run setup first" });
     if (mail.secret !== secret) return reply({ ok: false, error: "wrong secret" });
     if (mail.check) return reply({ ok: true, left: MailApp.getRemainingDailyQuota() });
-    MailApp.sendEmail({ to: mail.to, subject: mail.subject, body: mail.text, htmlBody: mail.html, name: "Pausa" });
+    MailApp.sendEmail({ to: mail.to, subject: mail.subject, body: mail.text, htmlBody: mail.html, name: mail.name || "Pausa" });
     return reply({ ok: true });
   } catch (error) {
     return reply({ ok: false, error: String(error.message || error) });
