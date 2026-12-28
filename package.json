@@ -1,8 +1,8 @@
 {
   "name": "playnex-directory",
-  "version": "2.7.1",
+  "version": "2.8.0",
   "private": true,
-  "description": "PLAYNEX: directory, booking and daily operations for PlayStation centers and cafes",
+  "description": "2a3det Dera3at: directory, booking and daily operations for PlayStation centers and cafes",
   "main": "server.js",
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning server.js",

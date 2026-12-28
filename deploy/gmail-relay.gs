@@ -1,4 +1,4 @@
-// Sends PLAYNEX emails from your Gmail when the host blocks SMTP, as Railway's free plan does.
+// Sends 2a3det Dera3at emails from your Gmail when the host blocks SMTP, as Railway's free plan does.
 // Paste into a new project on https://script.google.com, run setup once, then deploy it as a web app.
 const properties = PropertiesService.getScriptProperties();
 
@@ -21,7 +21,7 @@ function doPost(e) {
     if (!secret) return reply({ ok: false, error: "run setup first" });
     if (mail.secret !== secret) return reply({ ok: false, error: "wrong secret" });
     if (mail.check) return reply({ ok: true, left: MailApp.getRemainingDailyQuota() });
-    MailApp.sendEmail({ to: mail.to, subject: mail.subject, body: mail.text, htmlBody: mail.html, name: "PLAYNEX" });
+    MailApp.sendEmail({ to: mail.to, subject: mail.subject, body: mail.text, htmlBody: mail.html, name: "قعدة دراعات" });
     return reply({ ok: true });
   } catch (error) {
     return reply({ ok: false, error: String(error.message || error) });

@@ -15,8 +15,8 @@ function decide(id, status, note) {
   const row = db.prepare("SELECT b.status,p.name,p.email FROM business_applications b JOIN places p ON p.id=b.place_id WHERE b.id=?").get(id) || fail(404, "طلب التوثيق غير موجود.");
   db.prepare("UPDATE business_applications SET status=?,admin_note=?,decision_token_hash=NULL,decision_token_expires=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?").run(status, note, id);
   if (status === row.status) return;
-  if (status === "approved") mail.notify(row.email, "تم توثيق مكانك على PLAYNEX", `تم اعتماد ${row.name} وبقى ظاهر للعملاء على PLAYNEX.`);
-  if (status === "rejected") mail.notify(row.email, "تحديث طلب PLAYNEX", `لم تتم الموافقة على طلب ${row.name}.${note ? " السبب: " + note : ""} تقدر تعدّل بياناتك وتقدّم تاني.`);
+  if (status === "approved") mail.notify(row.email, "تم توثيق مكانك على قعدة دراعات", `تم اعتماد ${row.name} وبقى ظاهر للعملاء على قعدة دراعات.`);
+  if (status === "rejected") mail.notify(row.email, "تحديث طلبك على قعدة دراعات", `لم تتم الموافقة على طلب ${row.name}.${note ? " السبب: " + note : ""} تقدر تعدّل بياناتك وتقدّم تاني.`);
 }
 
 const verifiedEmail = placeId => db.prepare("SELECT verified_email FROM places WHERE id=?").get(placeId)?.verified_email;
@@ -48,7 +48,7 @@ async function tellAdmin(id) {
   const facts = [["المكان", row.place_name], ["النوع", row.type === "cafe" ? "كافيه" : "مركز بلايستيشن"], ["البريد", row.business_email], ["الهاتف", row.phone], ["العنوان", row.address], ["تقييم Gemini المساعد", aiText]];
   const button = (label, url, color) => `<a href="${url}" style="display:inline-block;padding:12px 26px;background:${color};color:#fff;text-decoration:none;border-radius:9px;font-weight:bold;margin:8px 0 8px 8px">${label}</a>`;
   await mail.send({
-    to: config.adminEmail, subject: `PLAYNEX: طلب توثيق جديد - ${row.place_name.replace(/[\r\n]/g, " ")}`,
+    to: config.adminEmail, subject: `قعدة دراعات: طلب توثيق جديد - ${row.place_name.replace(/[\r\n]/g, " ")}`,
     text: `${facts.map(f => f.join(": ")).join("\n")}\nاعتماد: ${link("approved")}\nرفض: ${link("rejected")}`,
     html: mail.layout(`${facts.map(([k, v]) => `<p style="margin:4px 0">${k}: ${escapeHtml(v)}</p>`).join("")}<p>الصور في صفحة الإدارة: ${escapeHtml(config.appBaseUrl)}/admin</p>${button("YES — اعتماد", link("approved"), "#16805a")}${button("NO — رفض", link("rejected"), "#a8324a")}<p style="font-size:12px">الروابط صالحة 48 ساعة وتستخدم مرة واحدة.</p>`)
   });
@@ -80,7 +80,7 @@ router.post("/apply", owner, limit("apply", 10, 3600000), evidenceUpload, wrap((
   res.status(201).json({ success: true, message: "وصلنا طلبك. مكانك هيظهر للعملاء بعد موافقة الإدارة." });
 }));
 
-const page = body => `<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PLAYNEX</title><link rel="stylesheet" href="/style.css"></head><body><main class="wrap narrow"><section class="panel">${body}</section></main></body></html>`;
+const page = body => `<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>قعدة دراعات</title><link rel="stylesheet" href="/style.css"></head><body><main class="wrap narrow"><section class="panel">${body}</section></main></body></html>`;
 function byToken(input) {
   const token = clean(input.token), decision = input.decision;
   if (!/^[a-f0-9]{64}$/i.test(token) || !["approved", "rejected"].includes(decision)) return { error: "رابط قرار غير صالح." };

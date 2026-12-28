@@ -71,7 +71,7 @@ router.put("/place", owner, wrap((req, res) => {
   const b = req.body, id = req.session.placeId, now = ownerPlace(id);
   const name = clean(b.name).slice(0, 80), phone = u.normalizePhone(b.phone), secondary = u.normalizePhone(b.secondary_phone);
   if (name.length < 2) fail(400, "الاسم قصير");
-  if (now.verification === "approved" && name !== now.name) fail(409, "المكان موثّق بالاسم ده. لتغييره تواصل مع إدارة PLAYNEX.");
+  if (now.verification === "approved" && name !== now.name) fail(409, "المكان موثّق بالاسم ده. لتغييره تواصل مع إدارة قعدة دراعات.");
   if (!u.validPhone(phone)) fail(400, "رقم الهاتف الأساسي إجباري ويجب أن يكون صحيحاً");
   if (secondary && !u.validPhone(secondary)) fail(400, "رقم الهاتف الإضافي غير صحيح");
   if (clean(b.governorate) && !GOVERNORATES.includes(b.governorate)) fail(400, "اختار المحافظة من القائمة.");
@@ -232,7 +232,7 @@ router.post("/owner/bookings/:id/:action", owner, wrap((req, res) => {
   // The customer sees every answer in their account. Only losing a confirmed booking is worth an email.
   if (action === "cancel") {
     const place = db.prepare("SELECT name FROM places WHERE id=?").get(booking.place_id);
-    tellCustomer(booking.customer_id, "حجزك على PLAYNEX اتلغى", `حجزك في ${place.name} (${booking.room_name}، كود ${booking.code}) اتلغى من المكان.`);
+    tellCustomer(booking.customer_id, "حجزك على قعدة دراعات اتلغى", `حجزك في ${place.name} (${booking.room_name}، كود ${booking.code}) اتلغى من المكان.`);
   }
   res.json({ success: true });
 }));

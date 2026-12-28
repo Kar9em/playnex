@@ -62,7 +62,7 @@ router.post("/bookings", limit("booking", 30, 3600000), wrap((req, res) => {
   if (name.length < 2 || !validPhone(phone)) fail(400, "اكتب اسمك ورقم تليفون صحيح عشان المكان يقدر يوصلك.");
   const booking = bookings.create.immediate(place, req.session.customerId, req.body, { name, phone, note: clean(req.body.note).slice(0, 300) });
   db.prepare("UPDATE customers SET name=?,phone=? WHERE id=?").run(name, phone, req.session.customerId);
-  tellOwner(place.id, "طلب حجز جديد على PLAYNEX", `طلب حجز جديد في ${place.name}: ${booking.room_name} باسم ${name}. افتح لوحة التحكم للتأكيد أو الرفض.`);
+  tellOwner(place.id, "طلب حجز جديد على قعدة دراعات", `طلب حجز جديد في ${place.name}: ${booking.room_name} باسم ${name}. افتح لوحة التحكم للتأكيد أو الرفض.`);
   res.status(201).json({ code: booking.code, start_at: booking.start_at, price: booking.price });
 }));
 router.post("/bookings/:id/cancel", wrap((req, res) => {
@@ -70,7 +70,7 @@ router.post("/bookings/:id/cancel", wrap((req, res) => {
   if (!result.changes) fail(409, "الحجز ده ما ينفعش يتلغي دلوقتي.");
   const row = db.prepare("SELECT b.*,p.name FROM bookings b JOIN places p ON p.id=b.place_id WHERE b.id=?").get(req.params.id);
   res.locals.placeId = row.place_id;
-  tellOwner(row.place_id, "إلغاء حجز على PLAYNEX", `العميل ${row.customer_name} لغى حجز ${row.room_name} في ${row.name} (كود ${row.code}).`);
+  tellOwner(row.place_id, "إلغاء حجز على قعدة دراعات", `العميل ${row.customer_name} لغى حجز ${row.room_name} في ${row.name} (كود ${row.code}).`);
   res.json({ success: true });
 }));
 

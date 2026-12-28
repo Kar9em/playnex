@@ -26,4 +26,4 @@ const daily = () => {
 };
 daily();
 setInterval(daily, 6 * 3600000).unref();
-app.listen(config.PORT, () => console.log(`PLAYNEX: http://localhost:${config.PORT}`));
+app.listen(config.PORT, () => console.log(`2a3det Dera3at: http://localhost:${config.PORT}`));

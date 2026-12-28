@@ -28,8 +28,8 @@ router.post("/:id/messages", limit("chat", 40, 60000), wrap((req, res) => {
   const id = db.prepare("INSERT INTO messages(conversation_id,sender_type,sender_id,body) VALUES(?,?,?,?)").run(conversation.id, sender, req.session.customerId || req.session.placeId, body).lastInsertRowid;
   if (!alreadyWaiting) {
     const to = db.prepare("SELECT name,email FROM places WHERE id=?").get(conversation.place_id);
-    if (sender === "customer") notify(to.email, "رسالة جديدة على PLAYNEX", `لديك رسالة جديدة من عميل بخصوص ${to.name}. سجّل الدخول لقراءتها.`);
-    else tellCustomer(conversation.customer_id, "رسالة جديدة على PLAYNEX", `لديك رد جديد من ${to.name}. سجّل الدخول لقراءته.`);
+    if (sender === "customer") notify(to.email, "رسالة جديدة على قعدة دراعات", `لديك رسالة جديدة من عميل بخصوص ${to.name}. سجّل الدخول لقراءتها.`);
+    else tellCustomer(conversation.customer_id, "رسالة جديدة على قعدة دراعات", `لديك رد جديد من ${to.name}. سجّل الدخول لقراءته.`);
   }
   res.status(201).json(db.prepare("SELECT id,sender_type,body,created_at FROM messages WHERE id=?").get(id));
 }));

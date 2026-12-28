@@ -63,7 +63,7 @@ router.get("/owner/reports.csv", owner, wrap((req, res) => {
   const type = String(req.query.type);
   if (!Object.hasOwn(SHEETS, type)) fail(400, "تقرير غير معروف.");
   const r = readReport(req);
-  sendCsv(res, `playnex-${type}-${r.from}-${r.to}.csv`, SHEETS[type](r));
+  sendCsv(res, `2a3det-dera3at-${type}-${r.from}-${r.to}.csv`, SHEETS[type](r));
 }));
 
 module.exports = router;

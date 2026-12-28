@@ -2,7 +2,7 @@
 let sqlite;
 try { sqlite = require("node:sqlite"); } catch { /* handled below */ }
 if (!sqlite?.backup) {
-  console.error(`PLAYNEX needs Node.js 22.16 or newer. This is ${process.version}. Get the LTS version from https://nodejs.org`);
+  console.error(`2a3det Dera3at needs Node.js 22.16 or newer. This is ${process.version}. Get the LTS version from https://nodejs.org`);
   process.exit(1);
 }
 

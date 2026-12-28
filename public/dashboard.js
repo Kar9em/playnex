@@ -3,7 +3,7 @@ let dashboardTab = visit.get("tab") || "today";
 function rememberTab(key) { dashboardTab = key; visit.set("tab", key); }
 
 async function dashboardPage(view) {
-  document.title = "لوحة التحكم | PLAYNEX";
+  document.title = "لوحة التحكم | قعدة دراعات";
   let place = await api("GET", "/api/me"), board = await api("GET", "/api/owner/board"), clockGap = board.now - Date.now(), menu = await api("GET", "/api/owner/menu");
   const tabs = [["today", "النهارده"], ["bookings", "الحجوزات"], ["chats", "الرسايل"], ["stock", "البوفيه والمخزون"], ["money", "الحسابات"], ["reports", "التقارير"], ["events", "البطولات"], ["history", "السجل"], ["place", "بيانات المكان"], ["verify", "التوثيق"]];
   view.innerHTML = `<div class="stack"><div class="row between"><div class="who" id="who"></div><span id="verification"></span></div><div class="tabs" role="tablist" id="tabs"></div><div id="tab" class="stack"></div></div>`;
@@ -182,7 +182,7 @@ async function dashboardPage(view) {
     const { application, verifiedEmail } = await api("GET", "/api/business/application");
     if (dashboardTab !== "verify") return;
     if (application && application.status !== "rejected") {
-      tab.innerHTML = `<section class="panel stack"><h2>${VERIFY[application.status]}</h2><p class="muted">${application.status === "approved" ? "علامة التوثيق ظاهرة على صفحة مكانك." : "طلبك عند إدارة PLAYNEX. هنبلغك على بريد الحساب لما يتراجع."}</p></section>`;
+      tab.innerHTML = `<section class="panel stack"><h2>${VERIFY[application.status]}</h2><p class="muted">${application.status === "approved" ? "علامة التوثيق ظاهرة على صفحة مكانك." : "طلبك عند إدارة قعدة دراعات. هنبلغك على بريد الحساب لما يتراجع."}</p></section>`;
       return;
     }
     // The account's email is used as it is. It can only be corrected when its code doesn't arrive.
