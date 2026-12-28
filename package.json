@@ -1,6 +1,6 @@
 {
   "name": "playnex-directory",
-  "version": "2.6.6",
+  "version": "2.6.7",
   "private": true,
   "description": "PLAYNEX: directory, booking and daily operations for PlayStation centers and cafes",
   "main": "server.js",

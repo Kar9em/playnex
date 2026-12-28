@@ -4,6 +4,7 @@ const path = require("path");
 const bcrypt = require("bcryptjs");
 const db = require("../db");
 const { isDuplicate } = require("../sqlite");
+const { VISITED } = require("../places");
 const { decide } = require("./business");
 const { startAnalysis, analysisOf } = require("../ai");
 const { analysisUpload, removeFile, UPLOAD_DIR, EVIDENCE_DIR } = require("../uploads");
@@ -96,7 +97,7 @@ router.post("/business-applications/:id/decision", wrap((req, res) => {
   res.json({ success: true });
 }));
 
-router.get("/reviews", (_req, res) => res.json(db.prepare("SELECT r.id,r.author,r.rating,r.comment,r.created_at,p.name AS place_name FROM reviews r JOIN places p ON p.id=r.place_id ORDER BY r.id DESC LIMIT 100").all()));
+router.get("/reviews", (_req, res) => res.json(db.prepare(`SELECT r.id,r.author,r.rating,r.comment,r.created_at,${VISITED},p.name AS place_name FROM reviews r JOIN places p ON p.id=r.place_id ORDER BY r.id DESC LIMIT 100`).all()));
 router.delete("/reviews/:id", (req, res) => { db.prepare("DELETE FROM reviews WHERE id=?").run(req.params.id); res.json({ success: true }); });
 
 module.exports = router;

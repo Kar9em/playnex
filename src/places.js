@@ -31,6 +31,9 @@ function listPlaces() {
     .map(place => ({ ...present(place), rooms: rooms.get(place.id) || [] }));
 }
 
+// Anyone signed in may rate a place, so a rating says whether its author has finished a booking there.
+const VISITED = "EXISTS(SELECT 1 FROM bookings v WHERE v.place_id=r.place_id AND v.customer_id=r.customer_id AND v.status='completed') AS visited";
+
 const listedPlace = id => db.prepare(`SELECT ${PUBLIC_FIELDS},${RATING} ${LISTED} AND p.id=?`).get(Number(id));
 
 function placeDetails(id) {
@@ -38,7 +41,7 @@ function placeDetails(id) {
   if (!place) return null;
   return {
     ...present(place), rooms: roomsOf(place.id).map(withoutStatus), photos: photosOf(place.id),
-    reviews: db.prepare("SELECT author,rating,comment,created_at FROM reviews WHERE place_id=? ORDER BY id DESC LIMIT 50").all(place.id)
+    reviews: db.prepare(`SELECT r.author,r.rating,r.comment,r.created_at,${VISITED} FROM reviews r WHERE r.place_id=? ORDER BY r.id DESC LIMIT 50`).all(place.id)
   };
 }
 
@@ -49,4 +52,4 @@ function ownerPlace(id) {
   return { ...present(place), rooms: roomsOf(id), photos: photosOf(id) };
 }
 
-module.exports = { GOVERNORATES, CONSOLES, ROOM_FIELDS, roomsOf, listPlaces, listedPlace, placeDetails, ownerPlace };
+module.exports = { GOVERNORATES, CONSOLES, ROOM_FIELDS, VISITED, roomsOf, listPlaces, listedPlace, placeDetails, ownerPlace };

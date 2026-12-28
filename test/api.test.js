@@ -116,7 +116,12 @@ test("booking: slots, conflicts, limits, session, bill and review", async () => 
   assert.equal((await owner("POST", `/api/owner/bookings/${first.id}/start`)).status, 409, "not confirmed yet");
   ok(await owner("POST", `/api/owner/bookings/${first.id}/confirm`));
   assert.equal((await owner("POST", `/api/owner/bookings/${first.id}/no_show`)).status, 409, "too early");
-  assert.equal((await a("POST", "/api/customer/reviews", { placeId, rating: 5 })).status, 403);
+  const reviews = async () => ok(await stranger("GET", `/api/places/${placeId}`)).reviews.map(r => [r.author, r.rating, r.visited]);
+  assert.equal((await stranger("POST", "/api/customer/reviews", { placeId, rating: 5, name: "علي" })).status, 401);
+  assert.equal((await a("POST", "/api/customer/reviews", { placeId, rating: 5 })).status, 400, "no name");
+  assert.equal((await a("POST", "/api/customer/reviews", { placeId: 999, rating: 5, name: "علي" })).status, 404);
+  ok(await a("POST", "/api/customer/reviews", { placeId, rating: 5, name: "علي حسن" }), 201);
+  assert.deepEqual(await reviews(), [["علي", 5, 0]], "a rating without a visit is not marked");
   ok(await owner("POST", `/api/owner/bookings/${first.id}/start`));
   assert.equal((await owner("POST", `/api/rooms/${room.id}/session`, {})).status, 409);
   assert.equal(ok(await owner("GET", "/api/owner/board")).rooms[0].status, "occupied");
@@ -128,9 +133,10 @@ test("booking: slots, conflicts, limits, session, bill and review", async () => 
   assert.equal(ok(await owner("POST", `/api/sessions/${session.id}/end`, { total: 75 })).total, 75);
   assert.equal(ok(await owner("GET", "/api/owner/board")).today.total, 75);
 
-  ok(await a("POST", "/api/customer/reviews", { placeId, rating: 4, comment: "<b>حلو</b>" }), 201);
-  assert.equal((await b("POST", "/api/customer/reviews", { placeId, rating: 1 })).status, 403);
-  assert.equal(ok(await stranger("GET", "/api/places"))[0].rating, 4);
+  ok(await a("POST", "/api/customer/reviews", { placeId, rating: 4, name: "علي حسن", comment: "<b>حلو</b>" }), 201);
+  ok(await b("POST", "/api/customer/reviews", { placeId, rating: 1, name: "منى" }), 201);
+  assert.deepEqual(await reviews(), [["منى", 1, 0], ["علي", 4, 1]], "one rating each, marked once the visit is done");
+  assert.equal(ok(await stranger("GET", "/api/places"))[0].rating, 2.5);
 });
 
 test("one owner can't touch another owner's rooms, sessions or chats", async () => {

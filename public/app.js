@@ -133,11 +133,12 @@ async function placePage(view, id) {
           ${role === "owner" ? "" : `<button class="btn ghost" id="message">ابعت رسالة للمكان</button>`}</section>
         ${here.length ? `<section class="panel stack" id="events"><h2>البطولات الجاية</h2><div class="lines">${here.map(t => tournamentHtml(t)).join("")}</div></section>` : ""}
         ${menu.length ? `<section class="panel stack"><h2>المنيو</h2><div class="lines">${menu.map(m => `<div class="row between"><span>${esc(m.name)}</span><span class="num">${money(m.price)}</span></div>`).join("")}</div></section>` : ""}
-        <section class="panel stack"><h2>التقييمات</h2><div class="lines">${p.reviews.map(r => `<div><p><strong>${esc(r.author)}</strong> <span class="num">★ ${r.rating}</span> <span class="muted small">${cairo({ day: "numeric", month: "long", year: "numeric" }).format(r.created_at)}</span></p>${r.comment ? `<p>${esc(r.comment)}</p>` : ""}</div>`).join("") || `<p class="muted">التقييم متاح للي حجز وزار المكان. كن أول واحد.</p>`}</div></section>
+        <section class="panel stack"><div class="row between"><h2>التقييمات</h2>${role === "owner" ? "" : `<button class="btn ghost slim" id="rate">قيّم المكان</button>`}</div><div class="lines">${p.reviews.map(r => `<div><p><strong>${esc(r.author)}</strong> <span class="num">★ ${r.rating}</span> ${r.visited ? `<span class="verified">✓ زيارة مؤكدة</span> ` : ""}<span class="muted small">${cairo({ day: "numeric", month: "long", year: "numeric" }).format(r.created_at)}</span></p>${r.comment ? `<p>${esc(r.comment)}</p>` : ""}</div>`).join("") || `<p class="muted">لسه مفيش تقييمات. كن أول واحد.</p>`}</div></section>
       </div>
     </div></div>`;
   const message = $("#message");
   if (message) message.onclick = () => asCustomer(() => run(message, async () => openChat((await api("POST", "/api/customer/conversations", { placeId: p.id })).id, "customer", p.name)));
+  if ($("#rate")) $("#rate").onclick = () => asCustomer(() => rateForm(p.id, render));
   if ($("#events")) $("#events").onclick = tournamentClicks;
   await bookingPanel($("#booking"), p);
 }
@@ -227,6 +228,15 @@ function asCustomer(next) {
   if (role === "customer") return Promise.resolve(next()).catch(error => toast(error.message, true));
   customerLogin(next);
 }
+async function rateForm(placeId, done) {
+  const { customer } = await api("GET", "/api/customer/me");
+  openForm({
+    title: "قيّم المكان", text: "ليك تقييم واحد لكل مكان. لو قيّمته قبل كده، الجديد هيحل محل القديم.", submit: "نشر التقييم",
+    fields: [{ name: "name", label: "اسمك (الاسم الأول بس هو اللي بيظهر)", wide: true, value: customer.name, attrs: { autocomplete: "name", minlength: 2 } },
+      { name: "rating", label: "التقييم", wide: true, options: [[5, "★★★★★ ممتاز"], [4, "★★★★ كويس جداً"], [3, "★★★ كويس"], [2, "★★ ضعيف"], [1, "★ وحش"]] }, { name: "comment", label: "رأيك (اختياري)", type: "textarea", required: false, wide: true, attrs: { maxlength: 600 } }],
+    onSubmit: async values => { await api("POST", "/api/customer/reviews", { placeId, ...values }); toast("تقييمك اتنشر."); await done(); }
+  });
+}
 const codeField = { name: "code", label: "الرمز (6 أرقام)", wide: true, attrs: { inputmode: "numeric", autocomplete: "one-time-code", maxlength: 6, pattern: "[0-9]{6}", dir: "ltr" } };
 /** Emails a code and asks for it. After a refresh, a code sent in the last few minutes still works, so none is sent again. */
 async function askCode({ kind, email, send, title, submit, fields = [codeField], resume, onSubmit }) {
@@ -300,11 +310,7 @@ async function accountPage(view) {
   view.firstChild.onclick = event => {
     const cancel = event.target.closest("[data-cancel]"), review = event.target.closest("[data-review]"), chat = event.target.closest("[data-chat]");
     if (cancel) openForm({ title: "تلغي الحجز؟", text: "الميعاد هيرجع متاح لغيرك.", submit: "إلغاء الحجز", tone: "bad", onSubmit: async () => { await api("POST", `/api/customer/bookings/${cancel.dataset.cancel}/cancel`); await refresh(); } });
-    if (review) openForm({
-      title: "قيّم المكان", submit: "نشر التقييم",
-      fields: [{ name: "rating", label: "التقييم", wide: true, options: [[5, "★★★★★ ممتاز"], [4, "★★★★ كويس جداً"], [3, "★★★ كويس"], [2, "★★ ضعيف"], [1, "★ وحش"]] }, { name: "comment", label: "رأيك (اختياري)", type: "textarea", required: false, wide: true, attrs: { maxlength: 600 } }],
-      onSubmit: async values => { await api("POST", "/api/customer/reviews", { placeId: Number(review.dataset.review), ...values }); toast("تقييمك اتنشر."); await refresh(); }
-    });
+    if (review) rateForm(Number(review.dataset.review), refresh).catch(error => toast(error.message, true));
     if (chat) openChat(Number(chat.dataset.chat), "customer", chat.dataset.title, refresh);
   };
   const timer = setInterval(() => { if (!document.hidden) refresh().catch(() => {}); }, 15000);

@@ -73,13 +73,13 @@ router.post("/bookings/:id/cancel", wrap((req, res) => {
   res.json({ success: true });
 }));
 
-router.post("/reviews", wrap((req, res) => {
-  const placeId = Number(req.body.placeId), rating = Number(req.body.rating);
+router.post("/reviews", limit("review", 20, 3600000), wrap((req, res) => {
+  const rating = Number(req.body.rating), author = clean(req.body.name).split(/\s+/)[0].slice(0, 30);
   if (!Number.isInteger(rating) || rating < 1 || rating > 5) fail(400, "اختار تقييم من 1 لـ 5.");
-  const visit = db.prepare("SELECT customer_name FROM bookings WHERE customer_id=? AND place_id=? AND status='completed' ORDER BY id DESC").get(req.session.customerId, placeId);
-  if (!visit) fail(403, "تقدر تقيّم المكان بعد ما تخلص حجز فيه.");
+  if (author.length < 2) fail(400, "اكتب اسمك عشان يظهر مع التقييم.");
+  const place = listedPlace(req.body.placeId) || fail(404, "المكان غير موجود.");
   db.prepare("INSERT INTO reviews(place_id,customer_id,author,rating,comment,created_at) VALUES(?,?,?,?,?,?) ON CONFLICT(place_id,customer_id) DO UPDATE SET rating=excluded.rating,comment=excluded.comment,created_at=excluded.created_at")
-    .run(placeId, req.session.customerId, visit.customer_name.split(/\s+/)[0], rating, clean(req.body.comment).slice(0, 600), Date.now());
+    .run(place.id, req.session.customerId, author, rating, clean(req.body.comment).slice(0, 600), Date.now());
   res.status(201).json({ success: true });
 }));
 
