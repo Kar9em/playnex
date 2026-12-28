@@ -185,17 +185,17 @@ async function dashboardPage(view) {
       tab.innerHTML = `<section class="panel stack"><h2>${VERIFY[application.status]}</h2><p class="muted">${application.status === "approved" ? "علامة التوثيق ظاهرة على صفحة مكانك." : "طلبك عند إدارة PLAYNEX. هنبلغك على بريد الحساب لما يتراجع."}</p></section>`;
       return;
     }
-    // The account's email is used as it is; it's only typed again to change it.
+    // The account's email is used as it is. It can only be corrected when its code doesn't arrive.
     const a = application || {}, usual = verifiedEmail || a.business_email || place.email;
     const emailField = { name: "business_email", label: "بريد المحل", type: "email", wide: true, value: usual, attrs: { dir: "ltr" } };
-    tab.innerHTML = `<form class="panel stack" id="apply"><h2>طلب التوثيق</h2><p class="muted">الصور والبيانات دي للإدارة بس، ومش بتظهر للعملاء.</p>${application ? `<p class="error">الطلب السابق اترفض.${a.admin_note ? ` السبب: ${esc(a.admin_note)}` : ""} عدّل البيانات وقدّم تاني.</p>` : ""}${usual ? `<div id="mail" class="row"><span>البريد: <bdi>${esc(usual)}</bdi>${verifiedEmail ? ` <span class="verified">✓ متأكد</span>` : ""}</span><input type="hidden" name="business_email" value="${esc(usual)}"><button type="button" class="link" data-other-mail>استخدم بريد تاني</button></div>` : ""}
+    tab.innerHTML = `<form class="panel stack" id="apply"><h2>طلب التوثيق</h2><p class="muted">الصور والبيانات دي للإدارة بس، ومش بتظهر للعملاء.</p>${application ? `<p class="error">الطلب السابق اترفض.${a.admin_note ? ` السبب: ${esc(a.admin_note)}` : ""} عدّل البيانات وقدّم تاني.</p>` : ""}${usual ? `<div id="mail" class="row"><span>البريد: <bdi>${esc(usual)}</bdi>${verifiedEmail ? ` <span class="verified">✓ متأكد</span>` : ""}</span><input type="hidden" name="business_email" value="${esc(usual)}"></div>` : ""}
       <div class="fields">${[...(usual ? [] : [emailField]), { name: "phone", label: "التليفون", type: "tel", value: a.phone || place.phone, attrs: { dir: "ltr" } }, { name: "address", label: "العنوان بالتفصيل", wide: true, value: a.address || place.address, attrs: { minlength: 5 } },
         { name: "maps_url", label: "رابط الخريطة (اختياري)", type: "url", required: false, value: a.maps_url || place.maps_url, attrs: { dir: "ltr" } }, { name: "social_url", label: "رابط السوشيال (اختياري)", type: "url", required: false, value: a.social_url || place.social_url, attrs: { dir: "ltr" } },
         { name: "description", label: "وصف مختصر", type: "textarea", wide: true, value: a.description || place.description, attrs: { minlength: 10, maxlength: 1200 } }, { name: "evidence", label: "صور حقيقية للمكان (لحد 5 صور، 5MB للصورة)", type: "file", wide: true, attrs: { multiple: "", accept: "image/png,image/jpeg,image/webp" } }].map(fieldHtml).join("")}</div>
       <div><button class="btn">إرسال الطلب</button></div></form>`;
     let confirmed = verifiedEmail;
     const form = $("#apply"), dropDraft = keepDraft(form, "apply");
-    if ($("[data-other-mail]")) $("[data-other-mail]").onclick = () => { $("#mail").innerHTML = fieldHtml(emailField); $("#mail input").focus(); };
+    const wrongEmail = () => { if ($("#mail")) $("#mail").innerHTML = fieldHtml(emailField); form.elements.business_email.focus(); };
     const send = async () => {
       const body = new FormData(form), photos = body.getAll("evidence");
       body.delete("evidence");
@@ -207,7 +207,7 @@ async function dashboardPage(view) {
       run($(".btn", form), async () => {
         if (confirmed === email) return send();
         await askCode({
-          kind: "business", email, title: "أكد بريد المحل", submit: "تأكيد وإرسال الطلب", send: () => api("POST", "/api/business/request-email-code", { email }),
+          kind: "business", email, title: "أكد بريد المحل", submit: "تأكيد وإرسال الطلب", wrongEmail, send: () => api("POST", "/api/business/request-email-code", { email }),
           onSubmit: async ({ code }) => { if (confirmed !== email) { await api("POST", "/api/business/verify-email-code", { email, code }); confirmed = email; } await send(); }
         });
       });

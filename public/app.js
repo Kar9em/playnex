@@ -259,6 +259,16 @@ function tournamentClicks(event) {
 const contactFields = c => [{ name: "name", label: "الاسم", value: c.name, attrs: { autocomplete: "name", minlength: 2 } }, { name: "phone", label: "رقم التليفون", type: "tel", value: c.phone, attrs: { autocomplete: "tel", dir: "ltr" } }];
 
 /* Customer sign-in */
+/** Takes on a sign-in made in another tab, so nobody who is already signed in is asked for an email. */
+async function alreadyIn() {
+  const session = await api("GET", "/api/session").catch(() => null);
+  if (role || !session?.role) return Boolean(role);
+  role = session.role;
+  document.querySelectorAll("dialog").forEach(d => d.close());
+  renderNav();
+  return true;
+}
+document.addEventListener("visibilitychange", async () => { if (!document.hidden && !role && rendered && await alreadyIn()) await render(); });
 function asCustomer(next) {
   if (role === "customer") return Promise.resolve(next()).catch(error => toast(error.message, true));
   customerLogin(next);
@@ -274,7 +284,7 @@ async function rateForm(placeId, done) {
 }
 const codeField = { name: "code", label: "الرمز (6 أرقام)", wide: true, attrs: { inputmode: "numeric", autocomplete: "one-time-code", maxlength: 6, pattern: "[0-9]{6}", dir: "ltr" } };
 /** Emails a code and asks for it. After a refresh, a code sent in the last few minutes still works, so none is sent again. */
-async function askCode({ kind, email, send, title, submit, fields = [codeField], resume, onSubmit }) {
+async function askCode({ kind, email, send, title, submit, fields = [codeField], resume, onSubmit, wrongEmail }) {
   const last = visit.get("sent-" + kind), waiting = last?.email === email && Date.now() - last.at < 270000;
   const request = async () => {
     const sent = await send();
@@ -284,8 +294,11 @@ async function askCode({ kind, email, send, title, submit, fields = [codeField],
   };
   openForm({
     title, submit, fields, resume, text: waiting ? `اكتب الرمز اللي بعتناه على ${email}.` : await request(),
-    html: `<div><button type="button" class="link" data-resend>ابعت رمز جديد</button></div>`,
-    after: dialog => { $("[data-resend]", dialog).onclick = event => run(event.target, async () => { $("p.muted", dialog).textContent = await request(); }); },
+    html: `<div><button type="button" class="link" data-resend>ابعت رمز جديد</button>${wrongEmail ? ` <button type="button" class="link" data-wrong>البريد مكتوب غلط؟</button>` : ""}</div>`,
+    after: dialog => {
+      if (wrongEmail) $("[data-wrong]", dialog).onclick = () => { dialog.close(); wrongEmail(); };
+      $("[data-resend]", dialog).onclick = event => run(event.target, async () => { $("p.muted", dialog).textContent = await request(); });
+    },
     onSubmit: async values => { await onSubmit(values); visit.set("sent-" + kind, null); }
   });
 }
@@ -295,7 +308,9 @@ const customerCode = (contact, next) => askCode({
   send: () => api("POST", "/api/customer/request-code", { contact }),
   onSubmit: async ({ code }) => { await api("POST", "/api/customer/verify-code", { contact, code }); await customerIn(next); }
 });
-function customerLogin(next) {
+async function customerLogin(next) {
+  if (await alreadyIn()) return role === "customer" ? run(null, async () => next()) : render();
+  if ($("dialog[open]")) return; // a second click while the check ran
   openForm({
     title: "دخول", text: "هنبعتلك رمز على بريدك. من غير كلمة مرور.", submit: "ابعت الرمز", resume: { form: "customerLogin" },
     html: meta.googleClientId ? `<div data-google style="min-height:44px"></div><p class="muted small">أو بالبريد الإلكتروني</p>` : "",
@@ -325,7 +340,8 @@ function googleButton(slot, done) {
 const BOOKING = { pending: "مستني موافقة المكان", confirmed: "مؤكد", rejected: "المكان رفض الطلب", cancelled: "اتلغى", completed: "تم", no_show: "ما حضرتش" };
 async function accountPage(view) {
   document.title = "حجوزاتي | PLAYNEX";
-  view.innerHTML = `<div class="split"><section class="panel stack"><h1>حجوزاتي</h1><div class="lines" id="bookings"></div></section><section class="panel stack"><h2>رسايلي</h2><div id="chats"></div></section></div>`;
+  const { customer } = await api("GET", "/api/customer/me");
+  view.innerHTML = `<div class="split"><section class="panel stack"><div><h1>حجوزاتي</h1><p class="muted small">داخل بـ <bdi>${esc(customer.contact)}</bdi></p></div><div class="lines" id="bookings"></div></section><section class="panel stack"><h2>رسايلي</h2><div id="chats"></div></section></div>`;
   let last = "";
   async function refresh() {
     const [bookings, chats] = await Promise.all([api("GET", "/api/customer/bookings"), api("GET", "/api/customer/conversations")]);
@@ -393,7 +409,9 @@ signedOut = () => {
   renderNav();
   if (was === "owner") ownerLogin("جلستك انتهت. ادخل تاني وهترجع لنفس الصفحة.", dashboardTab); else customerLogin(() => render());
 };
-function ownerLogin(text = "", tab = "today") {
+async function ownerLogin(text = "", tab = "today") {
+  if (await alreadyIn()) return role === "owner" ? ownerIn(tab) : render();
+  if ($("dialog[open]")) return;
   openForm({
     title: "دخول أصحاب الأماكن", text, submit: "دخول", resume: { form: "ownerLogin" },
     fields: [{ name: "username", label: "اسم المستخدم أو البريد أو التليفون", wide: true, value: device.get("owner") || device.get("email"), attrs: { autocomplete: "username", dir: "ltr" } }, { name: "password", label: "كلمة المرور", type: "password", wide: true, attrs: { autocomplete: "current-password", dir: "ltr" } }],
