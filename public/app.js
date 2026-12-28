@@ -66,7 +66,7 @@ async function render() {
 /* Directory */
 const filters = { q: "", type: "", governorate: "", console: "", sort: "new", ...visit.get("filters") };
 async function homePage(view) {
-  document.title = "قعدة دراعات | احجز روم بلايستيشن";
+  document.title = "Pausa | احجز روم بلايستيشن";
   let places = await api("GET", "/api/places");
   const option = (value, label, key) => `<option value="${esc(value)}" ${filters[key] === value ? "selected" : ""}>${esc(label)}</option>`;
   view.innerHTML = `
@@ -98,7 +98,7 @@ async function homePage(view) {
         <div class="who">${logoHtml(p)}<div><h3>${esc(p.name)}</h3><p class="muted small">${TYPES[p.type]}${p.area || p.governorate ? ` في ${esc([p.area, p.governorate].filter(Boolean).join("، "))}` : ""}</p></div></div>
         <p class="small">${[p.rooms.length ? devices(p.rooms) : "لسه مفيش رومات", p.open_now === null ? "" : p.open_now ? `<span class="available">مفتوح دلوقتي</span>` : `<span class="occupied">مقفول دلوقتي</span>`].filter(Boolean).join("، ")}</p>
         <div class="row between"><span>${p.rooms.length ? `من <strong class="num">${money(cheapest(p))}</strong> للساعة` : ""}</span><span>${ratingText(p)}</span></div>
-      </a>`).join("") || `<div class="empty wide">${places.length ? "مفيش مكان بالمواصفات دي. جرّب تشيل فلتر." : "لسه مفيش أماكن موثّقة على قعدة دراعات."}</div>`);
+      </a>`).join("") || `<div class="empty wide">${places.length ? "مفيش مكان بالمواصفات دي. جرّب تشيل فلتر." : "لسه مفيش أماكن موثّقة على Pausa."}</div>`);
   };
   const form = $("#filters");
   form.oninput = () => { for (const key of Object.keys(filters)) filters[key] = form.elements[key].value; visit.set("filters", filters); draw(); };
@@ -139,7 +139,7 @@ async function placePage(view, id) {
 }
 function placeHtml(p, menu, events) {
   const here = events.filter(t => t.place_id === p.id);
-  document.title = `${p.name}، ${TYPES[p.type]}${p.area || p.governorate ? ` في ${[p.area, p.governorate].filter(Boolean).join("، ")}` : ""} | قعدة دراعات`; // same as seo.js
+  document.title = `${p.name}، ${TYPES[p.type]}${p.area || p.governorate ? ` في ${[p.area, p.governorate].filter(Boolean).join("، ")}` : ""} | Pausa`; // same as seo.js
   const phones = [p.phone, p.secondary_phone].filter(Boolean).map(n => `<a class="ltr" href="tel:${esc(n)}">${esc(n)}</a>`).join(" و ");
   const info = [
     [p.governorate, p.area, p.address].filter(Boolean).length && ["العنوان", esc([p.address, p.area, p.governorate].filter(Boolean).join("، ")) + (p.maps_url ? ` <a href="${esc(p.maps_url)}" target="_blank" rel="noopener">افتح الخريطة</a>` : "")],
@@ -234,7 +234,7 @@ const tournamentHtml = (t, showPlace = false) => `<div class="stack" style="gap:
   <div class="row between"><span class="muted small">${t.fee ? `الاشتراك ${money(t.fee)}` : "الاشتراك مجاني"}${t.prize ? `، الجايزة: ${esc(t.prize)}` : ""}</span>
   ${role === "owner" ? "" : t.joined ? `<button class="btn ghost slim" data-leave="${t.id}">إلغاء اشتراكي</button>` : t.players < t.max_players ? `<button class="btn slim" data-join="${t.id}" data-title="${esc(t.title)}">اشترك</button>` : ""}</div></div>`;
 async function tournamentsPage(view) {
-  document.title = "البطولات | قعدة دراعات";
+  document.title = "البطولات | Pausa";
   view.innerHTML = `<section class="lead"><h1>البطولات الجاية</h1></section><div class="grid"></div>`;
   const grid = $(".grid", view);
   async function refresh() {
@@ -339,7 +339,7 @@ function googleButton(slot, done) {
 /* Customer account */
 const BOOKING = { pending: "مستني موافقة المكان", confirmed: "مؤكد", rejected: "المكان رفض الطلب", cancelled: "اتلغى", completed: "تم", no_show: "ما حضرتش" };
 async function accountPage(view) {
-  document.title = "حجوزاتي | قعدة دراعات";
+  document.title = "حجوزاتي | Pausa";
   const { customer } = await api("GET", "/api/customer/me");
   view.innerHTML = `<div class="split"><section class="panel stack"><div><h1>حجوزاتي</h1><p class="muted small">داخل بـ <bdi>${esc(customer.contact)}</bdi></p></div><div class="lines" id="bookings"></div></section><section class="panel stack"><h2>رسايلي</h2><div id="chats"></div></section></div>`;
   let last = "";
@@ -426,7 +426,7 @@ async function ownerLogin(text = "", tab = "today") {
 }
 function ownerRegister() {
   openForm({
-    title: "سجّل مكانك على قعدة دراعات", text: "بعد التسجيل ضيف الرومات والأسعار والمواعيد، وقدّم طلب التوثيق عشان تظهر للعملاء.", submit: "إنشاء الحساب", resume: { form: "ownerRegister" },
+    title: "سجّل مكانك على Pausa", text: "بعد التسجيل ضيف الرومات والأسعار والمواعيد، وقدّم طلب التوثيق عشان تظهر للعملاء.", submit: "إنشاء الحساب", resume: { form: "ownerRegister" },
     fields: [{ name: "name", label: "اسم المكان", attrs: { minlength: 2 } }, { name: "type", label: "نوع المكان", options: Object.entries(TYPES) }, { name: "username", label: "اسم المستخدم", attrs: { minlength: 3, autocomplete: "username", dir: "ltr" } },
       { name: "email", label: "البريد الإلكتروني", type: "email", value: device.get("email"), attrs: { autocomplete: "email", dir: "ltr" } }, { name: "phone", label: "رقم التليفون", type: "tel", attrs: { autocomplete: "tel", dir: "ltr" } }, newPassword],
     onSubmit: async values => { await api("POST", "/api/owner/register", values); device.set("email", values.email.trim().toLowerCase()); device.set("owner", values.username.trim()); await ownerIn(); }
@@ -470,5 +470,5 @@ addEventListener("DOMContentLoaded", async () => {
 /* Install as an app. Chrome and Edge announce when it is possible; other browsers do it from their own menu. */
 let installPrompt = null;
 addEventListener("beforeinstallprompt", event => { event.preventDefault(); installPrompt = event; $("#install").hidden = false; });
-addEventListener("appinstalled", () => { $("#install").hidden = true; toast("تطبيق قعدة دراعات اتثبّت على جهازك."); });
+addEventListener("appinstalled", () => { $("#install").hidden = true; toast("تطبيق Pausa اتثبّت على جهازك."); });
 $("#install").onclick = async () => { await installPrompt?.prompt(); installPrompt = null; $("#install").hidden = true; };

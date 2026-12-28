@@ -51,7 +51,7 @@ router.delete("/owner/tournaments/:id", owner, wrap((req, res) => {
   const t = db.prepare("SELECT t.*,p.name AS place_name FROM tournaments t JOIN places p ON p.id=t.place_id WHERE t.id=? AND t.place_id=?").get(req.params.id, req.session.placeId) || fail(404, "البطولة غير موجودة.");
   const players = db.prepare("SELECT customer_id FROM tournament_players WHERE tournament_id=?").all(t.id);
   db.prepare("DELETE FROM tournaments WHERE id=?").run(t.id);
-  if (t.starts_at > Date.now()) for (const p of players) tellCustomer(p.customer_id, "إلغاء بطولة على قعدة دراعات", `بطولة ${t.title} في ${t.place_name} اتلغت.`);
+  if (t.starts_at > Date.now()) for (const p of players) tellCustomer(p.customer_id, "إلغاء بطولة على Pausa", `بطولة ${t.title} في ${t.place_name} اتلغت.`);
   res.json({ success: true });
 }));
 
@@ -60,7 +60,7 @@ router.get("/owner/export.csv", owner, (req, res) => {
   const rows = db.prepare("SELECT * FROM play_sessions WHERE place_id=? AND ended_at IS NOT NULL ORDER BY ended_at").all(req.session.placeId);
   const lines = [["اليوم", "الروم", "البداية", "النهاية", "الدقايق", "سعر الساعة", "وقت اللعب", "الطلبات", "المدفوع"],
     ...rows.map(s => [cairoDate(s.started_at), s.room_name, cairoTime.format(s.started_at), cairoTime.format(s.ended_at), Math.ceil((s.ended_at - s.started_at) / 60000), s.hourly_price, s.time_amount, s.items_amount, s.total])];
-  sendCsv(res, "2a3det-dera3at-sessions.csv", lines);
+  sendCsv(res, "pausa-sessions.csv", lines);
 });
 
 module.exports = router;

@@ -380,7 +380,7 @@ test("search engines get readable pages, a sitemap and nothing private", async (
   ok(await owner("PUT", "/api/place", { ...profile, description: "</script><b>$& \"لعب\"" }));
   const visitor = client(), url = `/place/${placeId}`;
   const page = ok(await visitor("GET", url));
-  assert.match(page, /<title>Arena، مركز بلايستيشن في مدينة نصر، القاهرة \| قعدة دراعات<\/title>/);
+  assert.match(page, /<title>Arena، مركز بلايستيشن في مدينة نصر، القاهرة \| Pausa<\/title>/);
   assert.match(page, new RegExp(`rel="canonical" href="[^"]+${url}"`));
   assert.ok(!page.includes("</script><b>"), "owner text can't break out");
   const data = JSON.parse(/ld\+json">(.*?)<\/script>/.exec(page)[1]);

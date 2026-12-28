@@ -23,26 +23,26 @@ async function callRelay(body) {
 const send = message => relay ? callRelay(message) : smtp.sendMail({ from, ...message });
 const check = async () => { if (relay) await callRelay({ check: true }); else await smtp.verify(); };
 
-const layout = body => `<div dir="rtl" style="font-family:Tahoma,Arial,sans-serif;background:#080d1b;color:#f5f8ff;padding:28px;border-radius:14px;line-height:1.8"><h2 style="margin:0 0 16px;color:#39c7ff">قعدة دراعات</h2>${body}</div>`;
+const layout = body => `<div dir="rtl" style="font-family:Tahoma,Arial,sans-serif;background:#080d1b;color:#f5f8ff;padding:28px;border-radius:14px;line-height:1.8"><h2 style="margin:0 0 16px;color:#39c7ff">Pausa</h2>${body}</div>`;
 
 /** Sends in the background: a mail problem never fails the user's own action. */
 function notify(to, subject, text) {
   if (!configured || !to) return;
-  send({ to, subject, text: `${text}\n${config.appBaseUrl}`, html: layout(`<p>${escapeHtml(text)}</p><p><a style="color:#39c7ff" href="${escapeHtml(config.appBaseUrl)}">افتح قعدة دراعات</a></p>`) })
+  send({ to, subject, text: `${text}\n${config.appBaseUrl}`, html: layout(`<p>${escapeHtml(text)}</p><p><a style="color:#39c7ff" href="${escapeHtml(config.appBaseUrl)}">افتح Pausa</a></p>`) })
     .catch(error => console.error("Email notification:", error.message));
 }
 
 async function deliverCode(email, code) {
   if (configured) {
     await send({
-      to: email, subject: "رمز التحقق - قعدة دراعات",
+      to: email, subject: "رمز التحقق - Pausa",
       text: `رمز التحقق الخاص بك هو ${code}. الرمز صالح لمدة 5 دقائق ولا تشاركه مع أي شخص.`,
       html: layout(`<p>رمز التحقق الخاص بك:</p><div dir="ltr" style="font-size:32px;font-weight:bold;letter-spacing:8px">${code}</div><p>صالح لمدة 5 دقائق فقط. لا تشاركه مع أي شخص.</p>`)
     });
     return { message: "بعتنالك رمز التحقق على بريدك." };
   }
   if (config.production) throw new Error("Email is not configured");
-  console.log(`[2a3det Dera3at OTP] ${email}: ${code}`);
+  console.log(`[Pausa OTP] ${email}: ${code}`);
   return config.showOtp ? { message: "وضع تجريبي", devCode: code } : { message: "وضع تجريبي: الرمز مكتوب في نافذة السيرفر." };
 }
 
