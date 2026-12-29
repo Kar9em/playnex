@@ -40,7 +40,7 @@ function changed(place, hidden = false) {
 
 // Signing in and codes change nothing that a page shows.
 const SILENT = /\/(login|logout|google|forgot|reset|analyze|request-code|verify-code|request-email-code|verify-email-code)$/;
-const HIDDEN = /^\/(chat|customer\/conversations|sessions|owner\/(entries|purchases|sales|counts))(\/|$)/;
+const HIDDEN = /^\/(chat|customer\/conversations|sessions|owner\/(entries|purchases|sales|counts|debts))(\/|$)/;
 /** Announces every successful write. A route whose place is in neither the session nor the body sets res.locals.placeId. */
 function announce(req, res, next) {
   const { path: url } = req;

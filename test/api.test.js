@@ -397,6 +397,50 @@ test("search engines get readable pages, a sitemap and nothing private", async (
   ok(await admin("PUT", `/api/admin/places/${placeId}`, { suspended: false }));
 });
 
+test("customers' debts: from a session, a sale or by hand, paid in parts", async () => {
+  const shop = client(), other = client(), today = time.businessDate();
+  ok(await shop("POST", "/api/owner/register", { name: "Debts", type: "cafe", username: "debts", email: "debts@example.com", phone: "01000000031", password: "password-d" }), 201);
+  ok(await other("POST", "/api/owner/register", { name: "Debts 2", type: "cafe", username: "debts2", email: "debts2@example.com", phone: "01000000032", password: "password-d" }), 201);
+  const ledger = async () => ok(await shop("GET", "/api/owner/debts")), total = async () => ok(await shop("GET", `/api/owner/reports?from=${today}&to=${today}`)).total;
+  const table = ok(await shop("POST", "/api/rooms", { name: "ترابيزة", hourly_price: 60 }), 201);
+  ok(await shop("POST", `/api/rooms/${table.id}/session`, {}), 201);
+  const { id } = ok(await shop("GET", "/api/owner/board")).rooms[0].session, end = body => shop("POST", `/api/sessions/${id}/end`, { total: 100, on_debt: true, ...body });
+  for (const bad of [{ debt: 101, debt_name: "علي" }, { debt: "", debt_name: "علي" }, { debt: 0, debt_name: "علي" }, { debt: 50, debt_name: " " }, { debt: 50, debt_name: "علي", debt_phone: "12" }]) assert.equal((await end(bad)).status, 400);
+  assert.equal(ok(await shop("GET", "/api/owner/board")).rooms[0].status, "occupied", "a refused debt leaves the session running");
+  ok(await end({ debt: 70, debt_name: "علي  حسن", debt_phone: "01011111111" }));
+  ok(await shop("POST", "/api/owner/sales", { name: "شاي", price: 10, qty: 2, on_debt: true, debt_name: "علي حسن" }), 201);
+  ok(await shop("POST", "/api/owner/sales", { name: "شاي", price: 10, qty: 1 }), 201);
+  ok(await shop("POST", "/api/owner/debts", { name: "منى", amount: 40.5, note: "من الدفتر" }), 201);
+  const { total: owed, people: [ali, mona] } = await ledger();
+  assert.deepEqual([owed, ali.name, ali.phone, ali.balance, mona.balance], [130.5, "علي حسن", "01011111111", 90, 40.5]);
+  let t = await total();
+  assert.deepEqual([t.revenue, t.debt_added, t.debt_paid, t.cash], [130, 90, 0, 40]);
+
+  assert.equal((await shop("POST", `/api/owner/debts/${ali.id}/pay`, { amount: 91 })).status, 409);
+  assert.equal((await shop("POST", `/api/owner/debts/${ali.id}/pay`, { amount: 0 })).status, 400);
+  assert.equal(ok(await shop("POST", `/api/owner/debts/${ali.id}/pay`, { amount: 80 }), 201).left, 10);
+  t = await total();
+  assert.deepEqual([t.revenue, t.debt_paid, t.cash], [130, 80, 120], "a payment is money in, not new income");
+  assert.equal(ok(await shop("GET", "/api/owner/board")).today.total, 130);
+
+  // A sale that was already paid for can't vanish from under its payment.
+  const sale = ok(await shop("GET", "/api/owner/sales")).at(-1), moves = ok(await shop("GET", `/api/owner/debts/${ali.id}`));
+  assert.deepEqual(moves.map(m => m.kind), ["payment", "sale", "session"]);
+  assert.equal((await shop("DELETE", `/api/owner/sales/${sale.id}`)).status, 409);
+  assert.equal(ok(await shop("GET", "/api/owner/sales")).length, 2);
+  ok(await shop("DELETE", `/api/owner/debts/moves/${moves[0].id}`));
+  ok(await shop("DELETE", `/api/owner/sales/${sale.id}`));
+  assert.equal((await ledger()).people[0].balance, 70);
+
+  for (const [method, url] of [["GET", `/api/owner/debts/${ali.id}`], ["POST", `/api/owner/debts/${ali.id}/pay`], ["DELETE", `/api/owner/debts/moves/${moves[2].id}`]]) {
+    assert.equal((await other(method, url, method === "POST" ? { amount: 1 } : undefined)).status, 404);
+    assert.equal((await stranger(method, url, method === "POST" ? { amount: 1 } : undefined)).status, 401);
+  }
+  assert.deepEqual(ok(await other("GET", "/api/owner/debts")), { total: 0, people: [] });
+  ok(await shop("DELETE", `/api/owner/debts/moves/${ok(await shop("GET", `/api/owner/debts/${mona.id}`))[0].id}`));
+  assert.equal((await ledger()).people.length, 1, "a name with nothing on it goes away");
+});
+
 test("open pages hear about changes that concern them, and only those", async () => {
   const listen = async (watch, cookie = "") => {
     const abort = new AbortController(), res = await realFetch(`${base}/api/live?watch=${watch}`, { headers: { cookie }, signal: abort.signal });

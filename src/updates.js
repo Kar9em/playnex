@@ -2,6 +2,10 @@
 // Every version in package.json needs an entry here. A version with no items reaches open pages without a message.
 // for: "all", "owner" (people running a place) or "customer" (also visitors who have not signed in).
 const RELEASES = [
+  { version: "2.11.0", items: [
+    { for: "owner", text: "دفتر الشكك: علّم «هيدفع بعدين» وانت بتنهي الجلسة أو بتسجل بيع، والحساب يتكتب باسم العميل." },
+    { for: "owner", text: "من «الحسابات» تشوف مين عليه كام، وتسجل الدفع كله أو جزء منه." }
+  ] },
   { version: "2.10.0", items: [
     { for: "all", text: "رسالة زي دي هتظهرلك مع كل تحديث، تقولك إيه الجديد وتحدّث بضغطة واحدة. وتقدر تأجلها وتكمّل شغلك." }
   ] },

@@ -37,6 +37,8 @@ function report(placeId, from, to) {
   const losses = db.prepare("SELECT * FROM stock_moves WHERE place_id=? AND at>=? AND at<? AND kind IN ('count','waste','used')").all(...range);
   const entries = db.prepare("SELECT * FROM cash_entries WHERE place_id=? AND on_date>=? AND on_date<=?").all(...dates);
   const purchases = db.prepare("SELECT * FROM purchases WHERE place_id=? AND on_date>=? AND on_date<=?").all(...dates);
+  const debts = db.prepare("SELECT kind,amount FROM debt_moves WHERE place_id=? AND at>=? AND at<?").all(...range);
+  const owed = kinds => sum(debts.filter(m => kinds.includes(m.kind)), m => m.amount);
   const income = entries.filter(e => e.kind === "income"), expenses = entries.filter(e => e.kind === "expense");
 
   const lost = kind => -sum(losses.filter(m => m.kind === kind), m => m.qty * (m.unit_cost || 0));
@@ -44,11 +46,13 @@ function report(placeId, from, to) {
     play: sum(sessions, s => s.time_amount), buffet: sum(sold, i => i.price * i.qty), other: sum(income, e => e.amount),
     discounts: sum(sessions, s => s.time_amount + s.items_amount - s.total),
     buffet_cost: sum(sold, i => (i.unit_cost || 0) * i.qty), materials: lost("used"), waste: lost("waste"), shortage: lost("count"),
-    expenses: sum(expenses, e => e.amount), purchases: sum(purchases, p => p.total)
+    expenses: sum(expenses, e => e.amount), purchases: sum(purchases, p => p.total),
+    debt_added: owed(["session", "sale"]), debt_paid: owed(["payment"])
   };
   total.revenue = total.play + total.buffet + total.other - total.discounts;
   total.profit = total.revenue - total.buffet_cost - total.materials - total.waste - total.shortage - total.expenses;
-  total.cash = total.revenue - total.expenses - total.purchases;
+  // Income that is still owed is not in the drawer yet. Debts typed by hand were never income here.
+  total.cash = total.revenue - total.debt_added + total.debt_paid - total.expenses - total.purchases;
 
   const days = [];
   for (let date = from; date <= to; date = addDays(date, 1)) days.push({ date, start: dayStart(date), play: 0, buffet: 0, other: 0, discounts: 0, revenue: 0, expenses: 0, purchases: 0 });

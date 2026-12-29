@@ -2,6 +2,7 @@
 const router = require("express").Router();
 const db = require("../db");
 const { sell, takeBack } = require("../stock");
+const { addDebt, removeMove } = require("../debts");
 const { report } = require("../reports");
 const { sendCsv } = require("../csv");
 const { readDate } = require("./stock");
@@ -32,12 +33,17 @@ router.get("/owner/sales", owner, (req, res) => res.json(db.prepare("SELECT id,n
 router.post("/owner/sales", owner, wrap((req, res) => {
   db.transaction(() => {
     const line = sell(req.session.placeId, req.body);
-    db.prepare("INSERT INTO counter_sales(place_id,item_id,name,price,qty,unit_cost,stocked,sold_at) VALUES(@place,@item_id,@name,@price,@qty,@unit_cost,@stocked,@now)").run({ place: req.session.placeId, now: Date.now(), ...line });
+    const { lastInsertRowid: saleId } = db.prepare("INSERT INTO counter_sales(place_id,item_id,name,price,qty,unit_cost,stocked,sold_at) VALUES(@place,@item_id,@name,@price,@qty,@unit_cost,@stocked,@now)").run({ place: req.session.placeId, now: Date.now(), ...line });
+    if (req.body.on_debt) addDebt(req.session.placeId, { name: req.body.debt_name, phone: req.body.debt_phone, amount: line.price * line.qty, kind: "sale", note: line.name, saleId });
   })();
   res.status(201).json({ success: true });
 }));
 router.delete("/owner/sales/:id", owner, wrap((req, res) => {
-  db.transaction(() => takeBack(req.session.placeId, db.prepare("DELETE FROM counter_sales WHERE id=? AND place_id=? RETURNING *").get(req.params.id, req.session.placeId) || fail(404, "البيعة غير موجودة.")))();
+  db.transaction(() => {
+    const debt = db.prepare("SELECT * FROM debt_moves WHERE sale_id=? AND place_id=?").get(req.params.id, req.session.placeId);
+    if (debt) removeMove(debt);
+    takeBack(req.session.placeId, db.prepare("DELETE FROM counter_sales WHERE id=? AND place_id=? RETURNING *").get(req.params.id, req.session.placeId) || fail(404, "البيعة غير موجودة."));
+  })();
   res.json({ success: true });
 }));
 
@@ -51,7 +57,7 @@ router.get("/owner/reports", owner, wrap((req, res) => res.json(readReport(req))
 
 const SHEETS = {
   summary: r => [["البند", "المبلغ"], ["إيراد اللعب", r.total.play], ["مبيعات البوفيه", r.total.buffet], ["إيرادات أخرى", r.total.other], ["خصومات وفروق", -r.total.discounts], ["إجمالي الإيراد", r.total.revenue],
-    ["تكلفة البوفيه", r.total.buffet_cost], ["خامات مستخدمة", r.total.materials], ["هالك", r.total.waste], ["عجز الجرد", r.total.shortage], ["المصروفات", r.total.expenses], ["صافي الربح", r.total.profit], ["المشتريات", r.total.purchases], ["صافي الفلوس", r.total.cash],
+    ["تكلفة البوفيه", r.total.buffet_cost], ["خامات مستخدمة", r.total.materials], ["هالك", r.total.waste], ["عجز الجرد", r.total.shortage], ["المصروفات", r.total.expenses], ["صافي الربح", r.total.profit], ["المشتريات", r.total.purchases], ["بيع على الحساب (شكك)", r.total.debt_added], ["اتسدد من الشكك", r.total.debt_paid], ["صافي الفلوس", r.total.cash],
     [], ["اليوم", "اللعب", "البوفيه", "إيرادات أخرى", "خصومات وفروق", "الإيراد", "المصروفات", "المشتريات"], ...r.days.map(d => [d.date, d.play, d.buffet, d.other, -d.discounts, d.revenue, d.expenses, d.purchases])],
   play: r => [["الروم", "الجلسات", "الساعات", "الإيراد"], ...r.rooms.map(x => [x.name, x.count, x.hours, x.amount])],
   sales: r => [["الصنف", "الكمية", "المبيعات", "التكلفة", "الربح"], ...r.items.map(x => [x.name, x.qty, x.amount, x.cost, x.profit])],

@@ -292,8 +292,9 @@ async function dashboardPage(view) {
       openForm({
         title: `حساب ${room.name}`, submit: "إنهاء الجلسة", draft: false,
         html: `<div class="lines"><div class="row between"><span>وقت اللعب، ${bill.minutes} دقيقة</span><span class="num">${money(bill.time_amount)}</span></div><div class="row between"><span>الطلبات</span><span class="num">${money(bill.items_amount)}</span></div></div>`,
-        fields: [{ name: "total", label: "المبلغ المدفوع (عدّله لو فيه خصم)", type: "number", wide: true, value: bill.total, attrs: { min: 0, step: "any" } }],
-        onSubmit: async values => { await api("POST", `/api/sessions/${room.session.id}/end`, values); await reload(); toast(`${room.name} بقت فاضية.`); }
+        fields: [{ name: "total", label: "حساب الجلسة (عدّله لو فيه خصم)", type: "number", wide: true, value: bill.total, attrs: { min: 0, step: "any" } }, ...accounts.debtFields(true)],
+        after: dialog => accounts.debtSetup(dialog),
+        onSubmit: async values => { await api("POST", `/api/sessions/${room.session.id}/end`, values); await reload(); toast(`${room.name} بقت فاضية.${values.on_debt ? " والحساب اتكتب في «الشكك»." : ""}`); }
       });
     });
     const edited = place.rooms.find(r => r.id === Number(hit("[data-edit]")?.dataset.edit));

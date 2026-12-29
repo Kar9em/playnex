@@ -134,6 +134,21 @@ CREATE TABLE IF NOT EXISTS counter_sales (
  FOREIGN KEY(item_id) REFERENCES menu_items(id) ON DELETE SET NULL
 );
 CREATE INDEX IF NOT EXISTS idx_counter_sales_place ON counter_sales(place_id,sold_at);
+CREATE TABLE IF NOT EXISTS debt_people (
+ id INTEGER PRIMARY KEY, place_id INTEGER NOT NULL, name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '',
+ UNIQUE(place_id,name),
+ FOREIGN KEY(place_id) REFERENCES places(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS debt_moves (
+ id INTEGER PRIMARY KEY, place_id INTEGER NOT NULL, person_id INTEGER NOT NULL,
+ kind TEXT NOT NULL CHECK(kind IN ('session','sale','manual','payment')),
+ amount REAL NOT NULL CHECK(amount>0), note TEXT NOT NULL DEFAULT '', sale_id INTEGER, at INTEGER NOT NULL,
+ FOREIGN KEY(place_id) REFERENCES places(id) ON DELETE CASCADE,
+ FOREIGN KEY(person_id) REFERENCES debt_people(id) ON DELETE CASCADE,
+ FOREIGN KEY(sale_id) REFERENCES counter_sales(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_debt_moves_person ON debt_moves(person_id,id);
+CREATE INDEX IF NOT EXISTS idx_debt_moves_place ON debt_moves(place_id,at);
 CREATE TABLE IF NOT EXISTS stock_counts (
  id INTEGER PRIMARY KEY, place_id INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL,
  FOREIGN KEY(place_id) REFERENCES places(id) ON DELETE CASCADE

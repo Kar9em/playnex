@@ -73,7 +73,7 @@ function morph(box, html) {
   next.innerHTML = html;
   morphChildren(box, next.content);
 }
-const ROW_KEYS = ["id", "room", "place", "booking", "stock", "edit", "chat"];
+const ROW_KEYS = ["id", "room", "place", "booking", "stock", "edit", "chat", "debt"];
 const nodeKey = n => n.nodeType === 1 ? [n.nodeName, n.id, n.classList[0], ...ROW_KEYS.map(k => n.dataset[k])].join("|") : n.nodeName;
 function morphChildren(from, to) {
   let old = from.firstChild;

@@ -9,6 +9,7 @@ const { sendCode, checkCode } = require("../codes");
 const { tellCustomer, ownerSeen } = require("../notify");
 const { logoUpload, photoUpload, saveImages, removeFile, UPLOAD_DIR } = require("../uploads");
 const { sell, takeBack, lowStock } = require("../stock");
+const { addDebt } = require("../debts");
 const { incomeSince } = require("../reports");
 const { endOwnerSessions } = require("../session-store");
 const u = require("../util");
@@ -242,7 +243,10 @@ router.post("/sessions/:id/end", owner, wrap((req, res) => {
   const session = liveSession(req), now = Date.now(), due = bill(session, now);
   const total = clean(req.body.total) === "" ? due.total : Number(req.body.total);
   if (!(total >= 0 && total <= 1000000)) fail(400, "المبلغ غير صحيح.");
+  const debt = req.body.on_debt ? u.readNumber(req.body.debt, "اكتب المبلغ اللي على الحساب.", { min: 0.01 }) : 0;
+  if (debt > total) fail(400, "اللي على الحساب أكبر من حساب الجلسة.");
   db.transaction(() => {
+    if (debt) addDebt(req.session.placeId, { name: req.body.debt_name, phone: req.body.debt_phone, amount: debt, kind: "session", note: session.room_name });
     db.prepare("UPDATE play_sessions SET ended_at=?,time_amount=?,items_amount=?,total=? WHERE id=?").run(now, due.time_amount, due.items_amount, total, session.id);
     db.prepare("UPDATE rooms SET status='available' WHERE id=?").run(session.room_id);
     if (session.booking_id) db.prepare("UPDATE bookings SET status='completed' WHERE id=?").run(session.booking_id);
