@@ -164,6 +164,21 @@ CREATE TABLE IF NOT EXISTS drawer_moves (
  id INTEGER PRIMARY KEY, shift_id INTEGER NOT NULL, amount REAL NOT NULL, note TEXT NOT NULL DEFAULT '', by_name TEXT NOT NULL, at INTEGER NOT NULL,
  FOREIGN KEY(shift_id) REFERENCES shifts(id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS price_rules (
+ id INTEGER PRIMARY KEY, place_id INTEGER NOT NULL, name TEXT NOT NULL, days TEXT NOT NULL, from_minute INTEGER NOT NULL, to_minute INTEGER NOT NULL, percent INTEGER NOT NULL,
+ FOREIGN KEY(place_id) REFERENCES places(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS loyalty_members (
+ id INTEGER PRIMARY KEY, place_id INTEGER NOT NULL, phone TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', customer_id INTEGER,
+ UNIQUE(place_id,phone),
+ FOREIGN KEY(place_id) REFERENCES places(id) ON DELETE CASCADE,
+ FOREIGN KEY(customer_id) REFERENCES customers(id) ON DELETE SET NULL
+);
+CREATE TABLE IF NOT EXISTS loyalty_moves (
+ id INTEGER PRIMARY KEY, member_id INTEGER NOT NULL, session_id INTEGER, kind TEXT NOT NULL CHECK(kind IN ('play','gift','manual')), minutes INTEGER NOT NULL, at INTEGER NOT NULL,
+ FOREIGN KEY(member_id) REFERENCES loyalty_members(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_loyalty_moves ON loyalty_moves(member_id);
 CREATE TABLE IF NOT EXISTS stock_counts (
  id INTEGER PRIMARY KEY, place_id INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL,
  FOREIGN KEY(place_id) REFERENCES places(id) ON DELETE CASCADE
@@ -208,6 +223,10 @@ for (const table of ["play_sessions", "counter_sales", "debt_moves"]) {
 ensureColumn("play_sessions", "debt", "REAL NOT NULL DEFAULT 0");
 ensureColumn("counter_sales", "debt", "REAL NOT NULL DEFAULT 0");
 for (const table of ["cash_entries", "purchases"]) ensureColumn(table, "shift_id", "INTEGER REFERENCES shifts(id) ON DELETE SET NULL");
+ensureColumn("play_sessions", "rules", "TEXT"); // the price rules as they were at the start, so editing them never changes a running bill
+ensureColumn("play_sessions", "guest_phone", "TEXT NOT NULL DEFAULT ''");
+ensureColumn("play_sessions", "gift", "REAL NOT NULL DEFAULT 0"); // what a free loyalty hour took off
+ensureColumn("places", "loyalty_hours", "INTEGER NOT NULL DEFAULT 0"); // 0: no loyalty hours
 ensureColumn("customers", "name", "TEXT DEFAULT ''");
 ensureColumn("customers", "phone", "TEXT DEFAULT ''");
 ensureColumn("admins", "email", "TEXT");

@@ -1,7 +1,7 @@
 const crypto = require("crypto");
 const db = require("./db");
 const { MINUTE, addDays, cairoDate, cairoToEpoch, isDate, openWindow, currentBusinessDate } = require("./time");
-const { rateOf } = require("./places");
+const { rulesOf, charge } = require("./pricing");
 const { fail } = require("./util");
 
 const STEP = 30;
@@ -28,11 +28,11 @@ function slots(place, room, date, hours, now = Date.now()) {
   const window = openWindow(place, date);
   if (!window) return [];
   const busy = busyRanges(room.id, window.start, window.end, now);
-  const list = [];
+  const list = [], rules = rulesOf(place.id), price = (base, start, end) => Math.round(charge(rules, base, start, end) * 100) / 100;
   for (let minute = window.from; minute + hours * 60 <= window.to; minute += STEP) {
     const start = cairoToEpoch(date, minute), end = start + hours * 60 * MINUTE;
     if (start <= now) continue;
-    list.push({ start, free: !busy.some(b => b.start < end && b.end > start) });
+    list.push({ start, free: !busy.some(b => b.start < end && b.end > start), price: price(room.hourly_price, start, end), ...(room.multi_price == null ? {} : { multi: price(room.multi_price, start, end) }) });
   }
   return list;
 }
@@ -58,7 +58,7 @@ const create = db.transaction((place, customerId, input, { name, phone, note }) 
   if (upcoming >= MAX_UPCOMING) fail(409, `عندك ${MAX_UPCOMING} حجوزات جاية. الغي واحد منهم أو استنى لما يخلص.`);
   const code = crypto.randomBytes(4).toString("hex").toUpperCase();
   const id = db.prepare(`INSERT INTO bookings(code,place_id,room_id,room_name,customer_id,customer_name,customer_phone,start_at,end_at,price,mode,note,created_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, place.id, room.id, room.name, customerId, name, phone, start, start + hours * 60 * MINUTE, rateOf(room, mode) * hours, mode, note, now).lastInsertRowid;
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, place.id, room.id, room.name, customerId, name, phone, start, start + hours * 60 * MINUTE, mode === "multi" ? slot.multi : slot.price, mode, note, now).lastInsertRowid;
   return db.prepare("SELECT * FROM bookings WHERE id=?").get(id);
 });
 

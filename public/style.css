@@ -67,6 +67,7 @@ footer { border-top: 1px solid var(--line); padding: 20px; color: var(--muted); 
 .verified { color: var(--free); font-size: 13px; font-weight: 700; white-space: nowrap; }
 
 .offer { padding: 8px 12px; border-radius: 9px; background: #33270c; color: #ffdf9e; overflow-wrap: anywhere; }
+.loyal { padding: 8px 12px; border-radius: 9px; background: #10291f; color: #a8efd3; overflow-wrap: anywhere; }
 .available { color: var(--free); }
 .occupied { color: var(--busy); }
 

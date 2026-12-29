@@ -1,10 +1,11 @@
 const db = require("./db");
+const { rulesOf } = require("./pricing");
 const { currentBusinessDate, businessDate } = require("./time");
 
 const GOVERNORATES = ["القاهرة", "الجيزة", "القليوبية", "الإسكندرية", "البحيرة", "مطروح", "كفر الشيخ", "الدقهلية", "الغربية", "المنوفية", "الشرقية", "دمياط", "بورسعيد", "الإسماعيلية", "السويس", "شمال سيناء", "جنوب سيناء", "الفيوم", "بني سويف", "المنيا", "أسيوط", "سوهاج", "قنا", "الأقصر", "أسوان", "البحر الأحمر", "الوادي الجديد"];
 const CONSOLES = ["PS5", "PS4", "PS3", "Other"];
 const ROOM_FIELDS = "id,name,console_type,controllers,hourly_price,multi_price,status";
-const PUBLIC_FIELDS = "p.id,p.name,p.type,p.logo,p.phone,p.secondary_phone,p.governorate,p.area,p.address,p.description,p.opening_hours,p.open_minute,p.close_minute,p.closed_days,p.booking_enabled,p.maps_url,p.social_url,p.offer,p.offer_until";
+const PUBLIC_FIELDS = "p.id,p.name,p.type,p.logo,p.phone,p.secondary_phone,p.governorate,p.area,p.address,p.description,p.opening_hours,p.open_minute,p.close_minute,p.closed_days,p.booking_enabled,p.maps_url,p.social_url,p.offer,p.offer_until,p.loyalty_hours";
 
 // Which rooms are free right now is the owner's business, so visitors never get the status.
 const withoutStatus = ({ status: _status, ...room }) => room;
@@ -47,7 +48,7 @@ function placeDetails(id) {
   const place = listedPlace(id);
   if (!place) return null;
   return {
-    ...presentToVisitors(place), rooms: roomsOf(place.id).map(withoutStatus), photos: photosOf(place.id),
+    ...presentToVisitors(place), rooms: roomsOf(place.id).map(withoutStatus), price_rules: rulesOf(place.id), photos: photosOf(place.id),
     reviews: db.prepare(`SELECT r.author,r.rating,r.comment,r.created_at,${VISITED} FROM reviews r WHERE r.place_id=? ORDER BY r.id DESC LIMIT 50`).all(place.id)
   };
 }

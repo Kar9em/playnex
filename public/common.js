@@ -7,6 +7,9 @@ const timeFormat = cairo({ hour: "numeric", minute: "2-digit" });
 const dayFormat = cairo({ weekday: "long", day: "numeric", month: "long" });
 const clock = ms => timeFormat.format(ms);
 const dayAndTime = ms => `${dayFormat.format(ms)}، ${clock(ms)}`;
+const hoursLabel = minutes => { const h = Math.round(minutes / 6) / 10; return h === .5 ? "نص ساعة" : h === 1 ? "ساعة" : h === 2 ? "ساعتين" : `${h.toLocaleString(LOCALE)} ${h > 2 && h <= 10 ? "ساعات" : "ساعة"}`; };
+/** Opens WhatsApp with a message ready to send; without a phone it asks who to send it to. */
+const whatsappLink = (phone, text) => `https://wa.me/${String(phone || "").replace(/^\+|^00/, "").replace(/^0/, "20")}?text=${encodeURIComponent(text)}`;
 const TYPES = { playstation: "مركز بلايستيشن", cafe: "كافيه" };
 
 let signedOut = null; // set by each page: what to do when the server no longer knows this visitor

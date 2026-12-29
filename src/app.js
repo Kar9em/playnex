@@ -46,7 +46,7 @@ app.use("/api/customer", require("./routes/customer"));
 app.use("/api/chat", require("./routes/chat"));
 app.use("/api/business", require("./routes/business").router);
 app.use("/api/admin", require("./routes/admin"));
-app.use("/api", require("./routes/public"), require("./routes/extras"), require("./routes/stock"), require("./routes/accounts"), require("./routes/debts"), require("./routes/staff"), require("./routes/shifts"), require("./routes/owner"));
+app.use("/api", require("./routes/public"), require("./routes/extras"), require("./routes/stock"), require("./routes/accounts"), require("./routes/debts"), require("./routes/staff"), require("./routes/shifts"), require("./routes/perks"), require("./routes/owner"));
 app.use("/api", (_req, res) => res.status(404).json({ error: "غير موجود" }));
 
 const referrer = (_req, res, next) => { res.set("Referrer-Policy", gsi.length ? "no-referrer-when-downgrade" : "no-referrer"); next(); };

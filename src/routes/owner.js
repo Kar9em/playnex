@@ -9,6 +9,8 @@ const { sendCode, checkCode } = require("../codes");
 const { tellCustomer, ownerSeen } = require("../notify");
 const { logoUpload, photoUpload, saveImages, removeFile, UPLOAD_DIR } = require("../uploads");
 const { sell, takeBack, lowStock } = require("../stock");
+const { rulesOf, rates, charge } = require("../pricing");
+const loyalty = require("../loyalty");
 const { addDebt } = require("../debts");
 const { incomeSince } = require("../reports");
 const { staffNamed } = require("../staff");
@@ -163,10 +165,11 @@ router.delete("/rooms/:id", owner, wrap((req, res) => {
 }));
 
 const itemsOf = sessionId => db.prepare("SELECT id,name,price,qty FROM session_items WHERE session_id=? ORDER BY id").all(sessionId);
+const rulesIn = session => JSON.parse(session.rules || "[]"), sinceOf = session => session.rate_since ?? session.started_at;
 function bill(session, now = Date.now()) {
   const minutes = Math.max(1, Math.ceil((now - session.started_at) / MINUTE));
-  const current = session.rate_since === null ? minutes : Math.max(0, Math.ceil((now - session.rate_since) / MINUTE));
-  const time = Math.round(session.carried + current / 60 * session.hourly_price);
+  const current = session.rate_since === null ? minutes : Math.max(0, Math.ceil((now - session.rate_since) / MINUTE)), since = sinceOf(session);
+  const time = Math.round(session.carried + charge(rulesIn(session), session.hourly_price, since, since + current * MINUTE));
   const items = itemsOf(session.id).reduce((sum, item) => sum + item.price * item.qty, 0);
   return { minutes, time_amount: time, items_amount: items, total: time + items };
 }
@@ -175,13 +178,15 @@ const BOOKING_FIELDS = "id,code,room_id,room_name,customer_name,customer_phone,s
 router.get("/owner/board", team, (req, res) => {
   const place = req.session.placeId, now = Date.now();
   ownerSeen(place);
-  const sessions = db.prepare("SELECT s.id,s.room_id,s.booking_id,s.hourly_price,s.mode,s.carried,s.rate_since,s.planned_minutes,s.started_at,b.customer_name FROM play_sessions s LEFT JOIN bookings b ON b.id=s.booking_id WHERE s.place_id=? AND s.ended_at IS NULL").all(place);
+  const sessions = db.prepare("SELECT s.id,s.room_id,s.booking_id,s.hourly_price,s.mode,s.carried,s.rate_since,s.planned_minutes,s.started_at,s.rules,b.customer_name,b.customer_phone FROM play_sessions s LEFT JOIN bookings b ON b.id=s.booking_id WHERE s.place_id=? AND s.ended_at IS NULL").all(place)
+    .map(({ rules, ...s }) => ({ ...s, rates: rates(JSON.parse(rules || "[]"), s.hourly_price, sinceOf(s), now + DAY) })), rules = rulesOf(place);
   const shift = openShift(place), staff = Boolean(req.session.staffId);
   res.json({
     now, shift: shift ? { name: shift.name, opened_at: shift.opened_at } : null,
     rooms: db.prepare(`SELECT ${ROOM_FIELDS} FROM rooms WHERE place_id=? ORDER BY id`).all(place).map(room => {
       const session = sessions.find(s => s.room_id === room.id);
-      return { ...room, session: session ? { ...session, items: itemsOf(session.id) } : null };
+      const [today] = rates(rules, room.hourly_price, now, now + 1);
+      return { ...room, now: today.name ? { name: today.name, single: today.price, multi: room.multi_price === null ? null : rates(rules, room.multi_price, now, now + 1)[0].price } : null, session: session ? { ...session, items: itemsOf(session.id) } : null };
     }),
     bookings: db.prepare(`SELECT ${BOOKING_FIELDS} FROM bookings WHERE place_id=? AND status IN ('pending','confirmed') AND end_at>? ORDER BY start_at LIMIT 200`).all(place, now - DAY),
     ...(staff ? {} : { today: incomeSince(place, now, 1), week: incomeSince(place, now, 7) }), low_stock: lowStock(place),
@@ -196,8 +201,8 @@ router.get("/owner/history", owner, (req, res) => res.json({
 const modeIn = (room, mode) => mode === "multi" && room.multi_price !== null ? "multi" : "single";
 const start = db.transaction((placeId, room, booking, planned, mode) => {
   if (openSession(room.id)) fail(409, "الروم فيها جلسة شغالة بالفعل.");
-  db.prepare("INSERT INTO play_sessions(place_id,room_id,room_name,booking_id,hourly_price,mode,planned_minutes,started_at) VALUES(?,?,?,?,?,?,?,?)")
-    .run(placeId, room.id, room.name, booking?.id ?? null, rateOf(room, mode), modeIn(room, mode), planned, Date.now());
+  db.prepare("INSERT INTO play_sessions(place_id,room_id,room_name,booking_id,hourly_price,mode,planned_minutes,started_at,rules) VALUES(?,?,?,?,?,?,?,?,?)")
+    .run(placeId, room.id, room.name, booking?.id ?? null, rateOf(room, mode), modeIn(room, mode), planned, Date.now(), JSON.stringify(rulesOf(placeId)));
   db.prepare("UPDATE rooms SET status='occupied' WHERE id=?").run(room.id);
 });
 router.post("/rooms/:id/session", team, wrap((req, res) => {
@@ -208,10 +213,15 @@ router.post("/rooms/:id/session", team, wrap((req, res) => {
 }));
 
 const liveSession = req => db.prepare("SELECT * FROM play_sessions WHERE id=? AND place_id=? AND ended_at IS NULL").get(req.params.id, req.session.placeId) || fail(404, "الجلسة غير موجودة أو انتهت.");
-router.get("/sessions/:id/bill", team, wrap((req, res) => res.json(bill(liveSession(req)))));
+router.get("/sessions/:id/bill", team, wrap((req, res) => { const session = liveSession(req); res.json({ ...bill(session), gift_value: giftValue(session) }); }));
+/** What a free loyalty hour takes off: an hour at the current price, or all the play time when it is less. 0 where the place gives none. */
+function giftValue(session, now = Date.now()) {
+  if (!db.prepare("SELECT loyalty_hours AS n FROM places WHERE id=?").get(session.place_id).n) return 0;
+  return Math.min(bill(session, now).time_amount, Math.round(rates(rulesIn(session), session.hourly_price, now, now + 1)[0].price));
+}
 /** From now on the session is charged as this room and mode; what was played so far keeps its price. */
 function changeRate(session, room, mode, now = Date.now()) {
-  const carried = session.carried + (now - (session.rate_since ?? session.started_at)) / (60 * MINUTE) * session.hourly_price;
+  const carried = session.carried + charge(rulesIn(session), session.hourly_price, sinceOf(session), now);
   db.prepare("UPDATE play_sessions SET room_id=?,room_name=?,mode=?,hourly_price=?,carried=?,rate_since=? WHERE id=?").run(room.id, room.name, modeIn(room, mode), rateOf(room, mode), carried, now, session.id);
 }
 router.post("/sessions/:id/mode", team, wrap((req, res) => {
@@ -255,18 +265,29 @@ router.delete("/sessions/:id/items/:item", team, wrap((req, res) => {
 }));
 router.post("/sessions/:id/end", team, wrap((req, res) => {
   const session = liveSession(req), now = Date.now(), due = bill(session, now);
-  const total = clean(req.body.total) === "" ? due.total : Number(req.body.total);
+  const gift = req.body.gift ? giftValue(session, now) : 0, phone = loyalty.readPhone(req.body.guest_phone);
+  const total = clean(req.body.total) === "" ? due.total - gift : Number(req.body.total);
   if (!(total >= 0 && total <= 1000000)) fail(400, "المبلغ غير صحيح.");
   const debt = req.body.on_debt ? u.readNumber(req.body.debt, "اكتب المبلغ اللي على الحساب.", { min: 0.01 }) : 0;
   const paid = readPaid(req.body);
   if (debt > total) fail(400, "اللي على الحساب أكبر من حساب الجلسة.");
   db.transaction(() => {
     if (debt) addDebt(req.session.placeId, { name: req.body.debt_name, phone: req.body.debt_phone, amount: debt, kind: "session", note: session.room_name });
-    db.prepare("UPDATE play_sessions SET ended_at=?,time_amount=?,items_amount=?,total=?,debt=?,paid_by=?,by_name=? WHERE id=?").run(now, due.time_amount, due.items_amount, total, debt, paid, nameOf(req), session.id);
+    db.prepare("UPDATE play_sessions SET ended_at=?,time_amount=?,items_amount=?,total=?,debt=?,paid_by=?,by_name=?,guest_phone=?,gift=? WHERE id=?").run(now, due.time_amount, due.items_amount, total, debt, paid, nameOf(req), phone, gift, session.id);
+    loyalty.record(session, { phone, name: req.body.guest_name, minutes: due.minutes, gift: Boolean(req.body.gift) });
     db.prepare("UPDATE rooms SET status='available' WHERE id=?").run(session.room_id);
     if (session.booking_id) db.prepare("UPDATE bookings SET status='completed' WHERE id=?").run(session.booking_id);
   })();
   res.json({ ...due, total });
+}));
+/** What the customer is sent on WhatsApp. Staff only reach the last day's sessions, not the history. */
+router.get("/sessions/:id/receipt", team, wrap((req, res) => {
+  const s = db.prepare("SELECT s.*,b.customer_name,b.customer_phone FROM play_sessions s LEFT JOIN bookings b ON b.id=s.booking_id WHERE s.id=? AND s.place_id=? AND s.ended_at>?").get(req.params.id, req.session.placeId, req.session.staffId ? Date.now() - DAY : 0) || fail(404, "الجلسة غير موجودة.");
+  const phone = s.guest_phone || s.customer_phone || "";
+  res.json({
+    room_name: s.room_name, started_at: s.started_at, ended_at: s.ended_at, time_amount: s.time_amount, items: itemsOf(s.id), gift: s.gift, total: s.total, debt: s.debt,
+    phone, name: s.customer_name || "", loyalty: phone ? loyalty.lookup(s.place_id, loyalty.localPhone(phone)) : null
+  });
 }));
 
 const NEXT = { confirm: ["pending", "confirmed"], reject: ["pending", "rejected"], cancel: ["confirmed", "cancelled"], complete: ["confirmed", "completed"], no_show: ["confirmed", "no_show"] };

@@ -2,6 +2,7 @@ const router = require("express").Router();
 const db = require("../db");
 const { listedPlace } = require("../places");
 const bookings = require("../bookings");
+const { ofCustomer } = require("../loyalty");
 const { sendCode, checkCode } = require("../codes");
 const { tellOwner } = require("../notify");
 const google = require("../google");
@@ -52,6 +53,7 @@ router.post("/conversations", wrap((req, res) => {
   res.json(db.prepare("SELECT id FROM conversations WHERE customer_id=? AND place_id=?").get(req.session.customerId, place.id));
 }));
 
+router.get("/loyalty", (req, res) => res.json(ofCustomer(req.session.customerId)));
 router.get("/bookings", (req, res) => res.json(db.prepare(`SELECT b.id,b.code,b.place_id,p.name AS place_name,b.room_name,b.start_at,b.end_at,b.price,b.mode,b.status,
   (b.status='completed' AND NOT EXISTS(SELECT 1 FROM reviews r WHERE r.place_id=b.place_id AND r.customer_id=b.customer_id)) AS can_review
   FROM bookings b JOIN places p ON p.id=b.place_id WHERE b.customer_id=? ORDER BY b.start_at DESC LIMIT 100`).all(req.session.customerId)));

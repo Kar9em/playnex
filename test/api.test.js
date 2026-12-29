@@ -1,61 +1,10 @@
-const { test, before, after } = require("node:test");
+const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("crypto");
 const fs = require("fs");
-const os = require("os");
 const path = require("path");
-
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), "playnex-"));
-Object.assign(process.env, {
-  NODE_ENV: "test", DATA_DIR: path.join(dir, "data"), UPLOAD_DIR: path.join(dir, "uploads"), SESSION_SECRET: "x".repeat(40),
-  ADMIN_EMAIL: "admin@example.com", ADMIN_PASSWORD: "admin-test-pass", DEV_SHOW_OTP: "true", SMTP_HOST: "", MAIL_RELAY_URL: "", GEMINI_API_KEY: "test-key", GEMINI_TIMEOUT_MS: "300",
-  GOOGLE_CLIENT_ID: "client-1"
-});
-// A room and an evidence photo as version 1 left them.
-fs.mkdirSync(path.join(dir, "uploads", "business"), { recursive: true });
-fs.writeFileSync(path.join(dir, "uploads", "business", "evidence-old.png"), "x");
-
-const app = require("../src/app");
-const db = require("../src/db");
-const time = require("../src/time");
-const { slots } = require("../src/bookings");
-
-const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
-const googleKey = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
-const realFetch = globalThis.fetch;
-let server, base;
-let gemini = async () => new Response(JSON.stringify({ error: { code: 403, message: "no" } }), { status: 403 });
-before(async () => {
-  globalThis.fetch = async (url, options) => {
-    if (String(url).startsWith("https://generativelanguage.googleapis.com/")) return gemini(String(url), options);
-    if (!String(url).startsWith("https://www.googleapis.com/")) return realFetch(url, options);
-    return new Response(JSON.stringify({ keys: [{ ...googleKey.publicKey.export({ format: "jwk" }), kid: "k1" }] }));
-  };
-  await new Promise(done => { server = app.listen(0, "127.0.0.1", done); });
-  base = `http://127.0.0.1:${server.address().port}`;
-});
-after(() => { server.closeAllConnections(); server.close(); db.close(); fs.rmSync(dir, { recursive: true, force: true }); });
-
-function client() {
-  let cookie = "";
-  return async (method, url, body) => {
-    const form = body instanceof FormData;
-    const res = await realFetch(base + url, { method, redirect: "manual", headers: { cookie, ...(body && !form ? { "Content-Type": "application/json" } : {}) }, body: form ? body : body && JSON.stringify(body) });
-    const set = res.headers.get("set-cookie");
-    if (set) cookie = set.split(";")[0];
-    const text = await res.text();
-    let data = text; try { data = JSON.parse(text); } catch { /* html */ }
-    return { status: res.status, data, headers: res.headers, cookie };
-  };
-}
-const form = (field, buffer, name, extra = {}) => { const f = new FormData(); f.append(field, new Blob([buffer], { type: "image/png" }), name); for (const [k, v] of Object.entries(extra)) f.append(k, v); return f; };
-const ok = (r, status = 200) => { assert.equal(r.status, status, JSON.stringify(r.data)); return r.data; };
-async function customer(contact) {
-  const call = client();
-  const { devCode } = ok(await call("POST", "/api/customer/request-code", { contact }));
-  ok(await call("POST", "/api/customer/verify-code", { contact, code: devCode }));
-  return call;
-}
+const site = require("./site");
+const { dir, db, time, slots, PNG, googleKey, realFetch, client, form, ok, customer } = site;
 
 const owner = client(), admin = client(), stranger = client();
 const profile = { name: "Arena", phone: "01000000001", governorate: "القاهرة", area: "مدينة نصر", address: "شارع عباس العقاد", open_time: "00:00", close_time: "00:00", closed_days: [], booking_enabled: true };
@@ -129,7 +78,7 @@ test("booking: slots, conflicts, limits, session, bill and review", async () => 
   const { session } = ok(await owner("GET", "/api/owner/board")).rooms[0];
   ok(await owner("POST", `/api/sessions/${session.id}/items`, { name: "شاي", price: 10, qty: 2 }), 201);
   db.prepare("UPDATE play_sessions SET started_at=? WHERE id=?").run(Date.now() - 90 * 60000 + 5000, session.id);
-  assert.deepEqual(ok(await owner("GET", `/api/sessions/${session.id}/bill`)), { minutes: 90, time_amount: 60, items_amount: 20, total: 80 });
+  assert.deepEqual(ok(await owner("GET", `/api/sessions/${session.id}/bill`)), { minutes: 90, time_amount: 60, items_amount: 20, total: 80, gift_value: 0 });
   assert.equal(ok(await owner("POST", `/api/sessions/${session.id}/end`, { total: 75 })).total, 75);
   assert.equal(ok(await owner("GET", "/api/owner/board")).today.total, 75);
 
@@ -353,7 +302,7 @@ test("Gemini: runs in the background, recovers, and explains each failure", asyn
   const answer = (status, body) => new Response(JSON.stringify(body), { status });
   const analyze = async (replies, body = {}) => {
     calls.length = 0;
-    gemini = async (url, options) => { calls.push({ model: /models\/([^:]+)/.exec(url)[1], body: JSON.parse(options.body) }); return replies[Math.min(calls.length, replies.length) - 1](options); };
+    site.setGemini(async (url, options) => { calls.push({ model: /models\/([^:]+)/.exec(url)[1], body: JSON.parse(options.body) }); return replies[Math.min(calls.length, replies.length) - 1](options); });
     ok(await admin("POST", `/api/admin/business-applications/${id}/analyze`, body), 202);
     for (;;) { const job = ok(await admin("GET", `/api/admin/business-applications/${id}/analysis`)); if (job.state !== "running") return job; await new Promise(done => setTimeout(done, 50)); }
   };
@@ -443,7 +392,7 @@ test("customers' debts: from a session, a sale or by hand, paid in parts", async
 
 test("open pages hear about changes that concern them, and only those", async () => {
   const listen = async (watch, cookie = "") => {
-    const abort = new AbortController(), res = await realFetch(`${base}/api/live?watch=${watch}`, { headers: { cookie }, signal: abort.signal });
+    const abort = new AbortController(), res = await realFetch(`${site.base()}/api/live?watch=${watch}`, { headers: { cookie }, signal: abort.signal });
     assert.match(res.headers.get("content-type"), /event-stream/);
     const seen = { text: "", stop: () => abort.abort() };
     (async () => { try { for await (const part of res.body) seen.text += Buffer.from(part); } catch { /* Stopped. */ } })();
@@ -540,71 +489,6 @@ test("each visitor hears the news of a version that is meant for them", async ()
     assert.deepEqual(await news(owner, "2.10.0"), []);
     assert.deepEqual([await news(owner, ""), await news(visitor, ""), await news(visitor, "x")], [["o10", "a9"], [], []], "the last two versions with news, for those signed in");
   } finally { RELEASES.splice(0, RELEASES.length, ...real); }
-});
-
-test("staff work the floor without seeing profit, and a shift says what is missing from the drawer", async () => {
-  const shop = client(), sara = client(), omar = client(), today = time.businessDate();
-  ok(await shop("POST", "/api/owner/register", { name: "Team", type: "cafe", username: "team", email: "team@example.com", phone: "01000000041", password: "password-t" }), 201);
-  const hire = body => shop("POST", "/api/owner/staff", { name: "سارة", username: "Sara.t", password: "password-1", ...body });
-  for (const [bad, status] of [[{ username: "0100000" }, 400], [{ password: "short" }, 400], [{ username: "team" }, 409], [{ username: "arena" }, 409]]) assert.equal((await hire(bad)).status, status);
-  ok(await hire({}), 201);
-  ok(await hire({ name: "عمر", username: "omar.t" }), 201);
-  assert.equal((await hire({})).status, 409);
-  assert.equal((await client()("POST", "/api/owner/register", { name: "Copy", type: "cafe", username: "sara.t", email: "copy2@example.com", phone: "01000000042", password: "password-9" })).status, 409, "a staff name can't be taken over");
-  const table = ok(await shop("POST", "/api/rooms", { name: "ترابيزة", hourly_price: 60 }), 201);
-  ok(await shop("POST", "/api/owner/menu", { name: "شاي", price: 10, cost: 3 }), 201);
-
-  const me = ok(await sara("POST", "/api/login", { username: "SARA.T", password: "password-1" }));
-  ok(await omar("POST", "/api/login", { username: "omar.t", password: "password-1" }));
-  assert.deepEqual([me.staff.name, me.email, me.username, me.password_hash], ["سارة", undefined, undefined, undefined]);
-  const board = ok(await sara("GET", "/api/owner/board"));
-  assert.deepEqual([board.today, board.week, board.shift, ok(await sara("GET", "/api/owner/menu"))[0].cost], [undefined, undefined, null, undefined]);
-  for (const [method, url] of [["GET", `/api/owner/reports?from=${today}&to=${today}`], ["GET", "/api/owner/entries"], ["GET", "/api/owner/sales"], ["GET", "/api/owner/history"], ["GET", "/api/owner/export.csv"], ["GET", "/api/owner/staff"], ["POST", "/api/owner/staff"], ["PUT", "/api/place"],
-    ["POST", "/api/rooms"], ["DELETE", `/api/rooms/${table.id}`], ["POST", "/api/owner/menu"], ["POST", "/api/owner/purchases"], ["POST", "/api/owner/shift/move"], ["PUT", "/api/owner/offer"], ["POST", "/api/business/request-email-code"], ["DELETE", "/api/owner/sales/1"]]) assert.equal((await sara(method, url, method === "GET" ? undefined : {})).status, 403, url);
-  ok(await sara("PUT", `/api/rooms/${table.id}`, { hourly_price: 1, status: "occupied" }));
-  assert.deepEqual(ok(await shop("GET", "/api/me")).rooms.map(r => [r.hourly_price, r.status]), [[60, "occupied"]], "marks it busy, can't reprice it");
-
-  assert.equal((await sara("POST", "/api/owner/entries", { kind: "expense", category: "أخرى", amount: 5 })).status, 403, "no shift yet");
-  ok(await sara("POST", "/api/owner/shift/open", { opening: 200 }), 201);
-  assert.equal((await omar("POST", "/api/owner/shift/open", { opening: 0 })).status, 409);
-  await new Promise(done => setTimeout(done, 5));
-  const play = async body => {
-    ok(await sara("POST", `/api/rooms/${table.id}/session`, {}), 201);
-    const { id } = ok(await sara("GET", "/api/owner/board")).rooms[0].session;
-    return ok(await sara("POST", `/api/sessions/${id}/end`, body));
-  };
-  await play({ total: 100, on_debt: true, debt: 30, debt_name: "علي" });
-  await play({ total: 50, paid_by: "transfer" });
-  ok(await sara("POST", "/api/owner/sales", { name: "شاي", price: 10, qty: 2 }), 201);
-  assert.equal((await sara("POST", "/api/owner/sales", { name: "شاي", price: 10, qty: 2, paid_by: "gold" })).status, 400);
-  const [ali] = ok(await sara("GET", "/api/owner/debts")).people;
-  ok(await sara("POST", `/api/owner/debts/${ali.id}/pay`, { amount: 10 }), 201);
-  assert.equal((await sara("POST", "/api/owner/entries", { kind: "income", category: "أخرى", amount: 5 })).status, 403);
-  ok(await sara("POST", "/api/owner/entries", { kind: "expense", category: "نظافة", amount: 15 }), 201);
-  ok(await shop("POST", "/api/owner/entries", { kind: "expense", category: "إيجار", amount: 1000 }), 201);
-  ok(await shop("POST", "/api/owner/entries", { kind: "expense", category: "أخرى", amount: 5, drawer: true }), 201);
-  ok(await shop("POST", "/api/owner/shift/move", { way: "out", amount: 50 }), 201);
-  // 200 + 70 + 20 + 10 - 15 - 5 - 50
-  const seen = ok(await shop("GET", "/api/owner/shift")).open.summary;
-  assert.deepEqual([seen.expected, seen.sessions_cash, seen.transfer, seen.debt, seen.expenses, seen.moved], [230, 70, 50, 30, 20, -50]);
-  assert.equal(ok(await sara("GET", "/api/owner/shift")).open.summary, null, "staff count without knowing the answer");
-  assert.equal((await omar("POST", "/api/owner/shift/close", { counted: 1 })).status, 403);
-  assert.deepEqual(ok(await sara("POST", "/api/owner/shift/close", { counted: 220 })), { expected: 230, counted: 220, difference: -10 });
-  assert.equal((await sara("POST", "/api/owner/shift/close", { counted: 220 })).status, 409);
-  const [closed] = ok(await shop("GET", "/api/owner/shift")).closed;
-  assert.deepEqual([closed.name, closed.difference, closed.summary.expected], ["سارة", -10, 230]);
-  assert.equal(ok(await omar("GET", "/api/owner/shift")).closed.length, 0, "not someone else's shifts");
-  assert.equal(ok(await shop("GET", "/api/owner/history")).sessions[0].by_name, "سارة");
-
-  // The site's own sign-ins: a staff session never turns into the owner's, and ends with the account.
-  ok(await sara("POST", "/api/admin/login", { email: "admin@example.com", password: "admin-test-pass" }));
-  assert.equal((await sara("GET", "/api/owner/staff")).status, 403, "still staff beside the admin page");
-  const [first, second] = ok(await shop("GET", "/api/owner/staff"));
-  ok(await shop("PUT", `/api/owner/staff/${second.id}`, { name: "عمر", username: "omar.t", password: "password-2" }));
-  assert.equal((await omar("GET", "/api/me")).status, 401);
-  assert.equal((await owner("DELETE", `/api/owner/staff/${first.id}`)).status, 404, "another place's staff");
-  ok(await shop("DELETE", `/api/owner/staff/${first.id}`));
-  assert.equal((await sara("GET", "/api/me")).status, 401);
 });
 
 test("admin can hide and delete a place", async () => {

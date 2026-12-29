@@ -12,6 +12,9 @@ const devices = rooms => [...new Set(rooms.map(r => r.console_type))].map(consol
 const ratingText = p => p.review_count ? `<span class="num">★ ${p.rating}</span> <span class="muted small">(${p.review_count})</span>` : `<span class="muted small">لسه من غير تقييم</span>`;
 const minuteText = m => clock(Date.UTC(2026, 0, 1, 0, m) - 2 * 3600000); // January in Cairo is UTC+2
 const WEEKDAYS = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
+/** One line for each price that follows the clock. */
+const ruleText = r => `${r.days.length === 7 ? "كل يوم" : r.days.map(d => WEEKDAYS[d]).join(" و")} ${r.from_minute === r.to_minute ? "طول اليوم" : `من ${minuteText(r.from_minute)} لـ ${minuteText(r.to_minute)}`}: ${r.percent < 0 ? `أرخص ${-r.percent}%` : `أعلى ${r.percent}%`}`;
+const loyaltyRule = hours => `كل ${hoursLabel(hours * 60)} لعب، ساعة هدية`;
 function hoursText(p) {
   if (p.open_minute === null) return p.opening_hours || "";
   const hours = p.open_minute === p.close_minute ? "مفتوح 24 ساعة" : `من ${minuteText(p.open_minute)} لـ ${minuteText(p.close_minute)}`;
@@ -125,7 +128,7 @@ async function placePage(view, id) {
     let fresh;
     try { fresh = await load(); } catch (error) { if (error.status === 404 && page.isConnected) await render(); return; }
     if (!page.isConnected) return;
-    const bookable = ([p]) => JSON.stringify([p.rooms, p.booking_enabled, p.open_minute, p.close_minute, p.closed_days, p.open_now]);
+    const bookable = ([p]) => JSON.stringify([p.rooms, p.booking_enabled, p.open_minute, p.close_minute, p.closed_days, p.open_now, p.price_rules]);
     const same = bookable(fresh) === bookable(data);
     data = fresh;
     morph(view, placeHtml(...data));
@@ -154,7 +157,7 @@ function placeHtml(p, menu, events) {
       <div class="who">${logoHtml(p)}<div><h1>${esc(p.name)}</h1><p>${TYPES[p.type]} <span class="verified">✓ موثّق</span> ${p.open_now === null ? "" : p.open_now ? `<span class="available small">مفتوح دلوقتي</span>` : `<span class="occupied small">مقفول دلوقتي</span>`}</p></div></div>
       <div>${ratingText(p)}</div>
     </div>
-    ${offerHtml(p)}
+    ${offerHtml(p)}${p.loyalty_hours ? `<p class="loyal"><strong>نقط الولاء:</strong> ${loyaltyRule(p.loyalty_hours)}. قول رقم تليفونك وانت بتحاسب.</p>` : ""}
     ${p.photos.length ? `<div class="photos" tabindex="0" aria-label="صور المكان">${p.photos.map((x, i) => `<img src="${esc(x.url)}" alt="${esc(p.name)}، صورة ${i + 1}" loading="lazy">`).join("")}</div>` : ""}
     <div class="split">
       <section class="panel stack" id="booking" data-keep></section>
@@ -172,7 +175,7 @@ function placeHtml(p, menu, events) {
 /** Fills box and returns what updates the free times, or nothing when the place can't be booked here. */
 async function bookingPanel(box, p) {
   const roomLine = r => `<div class="row between"><div><strong>${esc(r.name)}</strong><p class="muted small">${consoleHtml(r.console_type)}، ${r.controllers === 1 ? "دراع واحد" : r.controllers === 2 ? "دراعين" : r.controllers + " دراعات"}</p></div><span class="num">${rateText(r)}</span></div>`;
-  box.innerHTML = `<h2>الرومات</h2><div class="lines">${p.rooms.map(roomLine).join("") || `<p class="muted">المكان لسه ما ضافش رومات.</p>`}</div>`;
+  box.innerHTML = `<h2>الرومات</h2><div class="lines">${p.rooms.map(roomLine).join("") || `<p class="muted">المكان لسه ما ضافش رومات.</p>`}</div>${p.price_rules.length ? `<div class="small"><p class="muted">السعر بيتغير حسب الوقت:</p>${p.price_rules.map(r => `<p><strong>${esc(r.name)}</strong>، ${ruleText(r)}</p>`).join("")}</div>` : ""}`;
   if (!p.rooms.length || role === "owner") return;
   let days;
   try { ({ days } = await api("GET", `/api/places/${p.id}/availability`)); }
@@ -193,13 +196,14 @@ async function bookingPanel(box, p) {
     if (!slots.some(s => s.start === state.start && s.free)) state.start = null;
     const room = p.rooms.find(r => r.id === state.room);
     if (room.multi_price === null) state.mode = "single";
+    const slot = slots.find(s => s.start === state.start);
     morph(area, `<h2>احجز ميعاد</h2>
       <div class="stack" style="gap:6px"><span class="muted small">الروم</span><div class="chips">${p.rooms.map(r => chip("room", r.id, r.name)).join("")}</div></div>
       ${room.multi_price === null ? "" : `<div class="stack" style="gap:6px"><span class="muted small">نوع اللعب</span><div class="chips">${chip("mode", "single", `سنجل، ${money(room.hourly_price)}`)}${chip("mode", "multi", `مالتي، ${money(room.multi_price)}`)}</div></div>`}
       <div class="stack" style="gap:6px"><span class="muted small">اليوم</span><div class="chips days">${open.map(d => chip("date", d.date, dayName(d.date))).join("")}</div></div>
       <div class="stack" style="gap:6px"><span class="muted small">المدة</span><div class="chips">${[[1, "ساعة"], [1.5, "ساعة ونص"], [2, "ساعتين"], [3, "3 ساعات"], [4, "4 ساعات"], [6, "6 ساعات"]].map(([h, l]) => chip("hours", h, l)).join("")}</div></div>
       <div class="stack" style="gap:6px"><span class="muted small">بداية الحجز</span><div class="chips">${slots.map(s => s.free ? chip("start", s.start, clock(s.start)) : `<button type="button" class="chip" disabled>${clock(s.start)}</button>`).join("") || `<p class="muted">مفيش مواعيد فاضلة بالمدة دي في اليوم ده.</p>`}</div></div>
-      <div class="row between"><span class="price num">${money((state.mode === "multi" ? room.multi_price : room.hourly_price) * state.hours)}</span><button class="btn" data-book ${state.start ? "" : "disabled"}>${state.start ? "كمّل الحجز" : "اختار ميعاد"}</button></div>
+      <div class="row between"><span class="price num">${slot ? money(state.mode === "multi" ? slot.multi : slot.price) : p.price_rules.length ? "" : money((state.mode === "multi" ? room.multi_price : room.hourly_price) * state.hours)}</span><button class="btn" data-book ${state.start ? "" : "disabled"}>${state.start ? "كمّل الحجز" : "اختار ميعاد"}</button></div>
       <p class="muted small">الدفع في المكان. الحجز بيتأكد لما المكان يوافق عليه.</p>`);
   }
   area.onclick = event => {
@@ -347,11 +351,11 @@ const BOOKING = { pending: "مستني موافقة المكان", confirmed: "�
 async function accountPage(view) {
   document.title = "حجوزاتي | Pausa";
   const { customer } = await api("GET", "/api/customer/me");
-  view.innerHTML = `<div class="split"><section class="panel stack"><div><h1>حجوزاتي</h1><p class="muted small">داخل بـ <bdi>${esc(customer.contact)}</bdi></p></div><div class="lines" id="bookings"></div></section><section class="panel stack"><h2>رسايلي</h2><div id="chats"></div></section></div>`;
+  view.innerHTML = `<div class="split"><section class="panel stack"><div><h1>حجوزاتي</h1><p class="muted small">داخل بـ <bdi>${esc(customer.contact)}</bdi></p></div><div class="lines" id="bookings"></div></section><div class="stack"><section class="panel stack" id="loyalty" hidden></section><section class="panel stack"><h2>رسايلي</h2><div id="chats"></div></section></div></div>`;
   let last = "";
   async function refresh() {
-    const [bookings, chats] = await Promise.all([api("GET", "/api/customer/bookings"), api("GET", "/api/customer/conversations")]);
-    const now = JSON.stringify([bookings, chats]);
+    const [bookings, chats, loyalty] = await Promise.all([api("GET", "/api/customer/bookings"), api("GET", "/api/customer/conversations"), api("GET", "/api/customer/loyalty")]);
+    const now = JSON.stringify([bookings, chats, loyalty]);
     if (now === last || !$("#bookings")) return;
     last = now;
     morph($("#bookings"), bookings.map(b => {
@@ -361,6 +365,9 @@ async function accountPage(view) {
       <div class="row between"><span class="muted small">كود <span class="ltr">${esc(b.code)}</span>، ${money(b.price)}</span>
       ${["pending", "confirmed"].includes(b.status) && b.start_at > Date.now() ? `<button class="btn ghost slim" data-cancel="${b.id}">إلغاء الحجز</button>` : ""}${b.can_review ? `<button class="btn slim" data-review="${b.place_id}">قيّم المكان</button>` : ""}</div></div>`;
     }).join("") || `<p class="muted">لسه ما حجزتش. <a href="/" data-go>شوف الأماكن</a></p>`);
+    $("#loyalty").hidden = !loyalty.length;
+    morph($("#loyalty"), `<h2>ساعات الولاء</h2><div class="lines">${loyalty.map(l => `<div><div class="row between"><a href="/place/${l.place_id}" data-go><strong>${esc(l.place_name)}</strong></a>${l.gifts ? `<span class="badge confirmed">ليك ${hoursLabel(l.gifts * 60)} هدية</span>` : ""}</div>
+      <p class="muted small">رصيدك ${hoursLabel(l.minutes)}، و${loyaltyRule(l.hours)}.</p></div>`).join("")}</div>`);
     morph($("#chats"), threads(chats.map(c => ({ ...c, title: c.place_name })), "لسه مفيش رسايل."));
   }
   await refresh();

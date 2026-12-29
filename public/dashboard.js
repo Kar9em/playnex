@@ -6,12 +6,12 @@ async function dashboardPage(view) {
   document.title = "لوحة التحكم | Pausa";
   let place = await api("GET", "/api/me"), board = await api("GET", "/api/owner/board"), clockGap = board.now - Date.now(), menu = await api("GET", "/api/owner/menu");
   const staff = Boolean(place.staff);
-  const tabs = staff ? [["today", "النهارده"], ["bookings", "الحجوزات"], ["chats", "الرسايل"], ["shift", "الوردية"]] : [["today", "النهارده"], ["bookings", "الحجوزات"], ["chats", "الرسايل"], ["shift", "الوردية"], ["stock", "البوفيه والمخزون"], ["money", "الحسابات"], ["reports", "التقارير"], ["events", "البطولات"], ["history", "السجل"], ["staff", "الموظفين"], ["place", "بيانات المكان"], ["verify", "التوثيق"]];
+  const tabs = staff ? [["today", "النهارده"], ["bookings", "الحجوزات"], ["chats", "الرسايل"], ["shift", "الوردية"]] : [["today", "النهارده"], ["bookings", "الحجوزات"], ["chats", "الرسايل"], ["shift", "الوردية"], ["stock", "البوفيه والمخزون"], ["perks", "الأسعار والولاء"], ["money", "الحسابات"], ["reports", "التقارير"], ["events", "البطولات"], ["history", "السجل"], ["staff", "الموظفين"], ["place", "بيانات المكان"], ["verify", "التوثيق"]];
   view.innerHTML = `<div class="stack"><div class="row between"><div class="who" id="who"></div><span id="verification"></span></div><div class="tabs" role="tablist" id="tabs"></div><div id="tab" class="stack"></div></div>`;
   const tab = $("#tab"), pending = () => board.bookings.filter(b => b.status === "pending" && b.start_at > board.now);
   const now = () => Date.now() + clockGap;
   const page = { paint, now, staff, current: () => dashboardTab, shift: () => board.shift, menu: () => menu, refreshMenu: async () => { menu = await api("GET", "/api/owner/menu"); }, reload: () => reload(), redraw: () => draw[dashboardTab]() };
-  const accounts = accountPages(page), team = teamPages(page, accounts);
+  const accounts = accountPages(page), team = teamPages(page, accounts), perks = perkPages(page);
 
   // The first drawing of a tab fills it, and later ones change only what is new in it.
   let painted = false;
@@ -59,14 +59,17 @@ async function dashboardPage(view) {
   const sessionBill = s => {
     const minutes = Math.max(1, Math.ceil((now() - s.started_at) / 60000));
     const current = s.rate_since === null ? minutes : Math.max(0, Math.ceil((now() - s.rate_since) / 60000));
-    return Math.round(s.carried + current / 60 * s.hourly_price) + s.items.reduce((sum, i) => sum + i.price * i.qty, 0);
+    // The server sends the points where the price changes (src/pricing.js), so the clock here needs no price rules.
+    const since = s.rate_since ?? s.started_at, end = since + current * 60000;
+    const time = s.rates.reduce((sum, r, i, all) => sum + Math.max(0, Math.min(end, all[i + 1]?.at ?? end) - r.at) / 3600000 * r.price, 0);
+    return Math.round(s.carried + time) + s.items.reduce((sum, i) => sum + i.price * i.qty, 0);
   };
   const duration = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map(n => String(n).padStart(2, "0")).join(":"); };
   const nextBooking = r => board.bookings.find(b => b.room_id === r.id && b.status === "confirmed" && b.end_at > now() && b.id !== r.session?.booking_id);
   function roomCard(r) {
     const s = r.session, next = nextBooking(r);
     const nextLine = next ? `<p class="small muted">${next.start_at <= now() + 1800000 ? "حجز" : "الحجز الجاي"}: ${esc(next.customer_name)}، ${next.start_at - now() > 64800000 ? dayAndTime(next.start_at) : clock(next.start_at)}</p>` : "";
-    const head = `<div class="row between"><h3>${esc(r.name)}</h3><span class="muted small">${consoleHtml(r.console_type)}، ${rateText(r)}</span></div>`;
+    const head = `<div class="row between"><h3>${esc(r.name)}</h3><span class="muted small">${consoleHtml(r.console_type)}، ${rateText(r)}</span></div>${r.now && !s ? `<p class="small"><strong>${esc(r.now.name)}:</strong> ${r.now.multi === null ? money(r.now.single) : `سنجل ${money(r.now.single)}، مالتي ${money(r.now.multi)}`} للساعة دلوقتي</p>` : ""}`;
     if (!s) return `<div class="room" data-room="${r.id}">${head}<p class="${r.status}">${r.status === "available" ? "فاضية" : "مشغولة"}</p>${nextLine}<div class="row">
       ${next && next.start_at <= now() + 1800000 ? `<button class="btn slim" data-arrived="${next.id}">${esc(next.customer_name)} وصل، ابدأ</button>` : ""}<button class="btn slim ${next && next.start_at <= now() + 1800000 ? "ghost" : ""}" data-start>ابدأ جلسة</button>
       <button class="btn ghost slim" data-toggle="${r.status === "available" ? "occupied" : "available"}">${r.status === "available" ? "علّمها مشغولة" : "علّمها فاضية"}</button></div></div>`;
@@ -101,8 +104,7 @@ async function dashboardPage(view) {
     const live = board.rooms.some(r => r.session?.booking_id === b.id);
     const buttons = live ? `<span class="badge confirmed">بيلعب دلوقتي</span>` : b.status === "pending" ? (started ? `<span class="badge">الميعاد عدى من غير رد</span>` : `<button class="btn good slim" data-act="confirm">تأكيد</button><button class="btn ghost slim" data-act="reject">رفض</button>`)
       : `${started || b.start_at - now() < 1800000 ? `<button class="btn slim" data-act="start">وصل، ابدأ الجلسة</button>` : ""}${started ? `<button class="btn ghost slim" data-act="complete">تم من غير عدّاد</button><button class="btn ghost slim" data-act="no_show">ما حضرش</button>` : `<button class="btn ghost slim" data-act="cancel">إلغاء</button>`}`;
-    const phone = b.customer_phone.replace(/^\+|^00/, "").replace(/^0/, "20");
-    const whatsapp = b.status === "confirmed" ? ` <a href="https://wa.me/${phone}?text=${encodeURIComponent(`أهلاً ${b.customer_name}، حجزك في ${place.name} مؤكد: ${b.room_name}، ${dayAndTime(b.start_at)}. كود الحجز ${b.code}`)}" target="_blank" rel="noopener">واتساب</a>` : "";
+    const whatsapp = b.status === "confirmed" ? ` <a href="${esc(whatsappLink(b.customer_phone, `أهلاً ${b.customer_name}، حجزك في ${place.name} مؤكد: ${b.room_name}، ${dayAndTime(b.start_at)}. كود الحجز ${b.code}`))}" target="_blank" rel="noopener">واتساب</a>` : "";
     return `<div class="row between" data-booking="${b.id}"><div><p><strong>${esc(b.customer_name)}</strong> <a class="ltr" href="tel:${esc(b.customer_phone)}">${esc(b.customer_phone)}</a>${whatsapp}</p><p>${esc(b.room_name)}${b.mode === "multi" ? " (مالتي)" : ""}، ${dayAndTime(b.start_at)} لحد ${clock(b.end_at)}</p><p class="muted small">${money(b.price)}، كود <span class="ltr">${esc(b.code)}</span>${b.note ? `، ${esc(b.note)}` : ""}</p></div><div class="row">${buttons}</div></div>`;
   }
   function drawBookings() {
@@ -117,7 +119,7 @@ async function dashboardPage(view) {
   async function drawHistory() {
     const { sessions, bookings } = await api("GET", "/api/owner/history");
     if (dashboardTab !== "history") return;
-    paint(`<div class="split"><section class="panel stack"><div class="row between"><h2>آخر الجلسات</h2><a class="btn ghost slim" href="/api/owner/export.csv" download>تنزيل لـ Excel</a></div><div class="lines">${sessions.map(s => `<div class="row between"><div><strong>${esc(s.room_name)}</strong><p class="muted small">${dayAndTime(s.started_at)} لحد ${clock(s.ended_at)}${s.by_name ? `، حاسبها ${esc(s.by_name)}` : ""}</p></div><strong class="num">${money(s.total)}</strong></div>`).join("") || `<p class="muted">لسه مفيش جلسات.</p>`}</div></section>
+    paint(`<div class="split"><section class="panel stack"><div class="row between"><h2>آخر الجلسات</h2><a class="btn ghost slim" href="/api/owner/export.csv" download>تنزيل لـ Excel</a></div><div class="lines">${sessions.map(s => `<div class="row between"><div><strong>${esc(s.room_name)}</strong><p class="muted small">${dayAndTime(s.started_at)} لحد ${clock(s.ended_at)}${s.by_name ? `، حاسبها ${esc(s.by_name)}` : ""}</p></div><div class="row"><strong class="num">${money(s.total)}</strong><button class="btn ghost slim" data-receipt="${s.id}">فاتورة واتساب</button></div></div>`).join("") || `<p class="muted">لسه مفيش جلسات.</p>`}</div></section>
       <section class="panel stack"><h2>حجوزات سابقة</h2><div class="lines">${bookings.map(b => `<div class="row between"><div><strong>${esc(b.customer_name)}</strong><p class="muted small">${esc(b.room_name)}، ${dayAndTime(b.start_at)}</p></div><span class="badge ${b.status}">${b.status === "no_show" ? "ما حضرش" : BOOKING[b.status]}</span></div>`).join("") || `<p class="muted">لسه مفيش حجوزات سابقة.</p>`}</div></section></div>`);
   }
 
@@ -222,7 +224,7 @@ async function dashboardPage(view) {
     };
   }
 
-  const draw = { today: drawToday, bookings: drawBookings, chats: drawChats, shift: team.drawShift, staff: team.drawStaff, stock: accounts.drawStock, money: accounts.drawMoney, reports: accounts.drawReports, events: drawEvents, history: drawHistory, place: drawPlace, verify: drawVerify };
+  const draw = { today: drawToday, bookings: drawBookings, chats: drawChats, perks: perks.drawPerks, shift: team.drawShift, staff: team.drawStaff, stock: accounts.drawStock, money: accounts.drawMoney, reports: accounts.drawReports, events: drawEvents, history: drawHistory, place: drawPlace, verify: drawVerify };
   async function show(key) {
     if (!tabs.some(([known]) => known === key)) key = "today";
     rememberTab(key);
@@ -249,7 +251,7 @@ async function dashboardPage(view) {
     if (!button) return;
     const room = board.rooms.find(r => r.id === Number(hit("[data-room]")?.dataset.room)), d = button.dataset;
     if (d.tab) return run(null, () => show(d.tab));
-    if (accounts.click(button) || team.click(button)) return;
+    if (accounts.click(button) || team.click(button) || perks.click(button)) return;
     if (d.chat) return openChat(Number(d.chat), "owner", d.title, () => { drawChats().catch(() => {}); reload().catch(() => {}); });
     if (d.act) {
       const id = hit("[data-booking]").dataset.booking, go = () => act(button, "POST", `/api/owner/bookings/${id}/${d.act}`);
@@ -259,7 +261,7 @@ async function dashboardPage(view) {
     if (d.arrived) return act(button, "POST", `/api/owner/bookings/${d.arrived}/start`);
     if (d.toggle) return act(button, "PUT", `/api/rooms/${room.id}`, { status: d.toggle });
     if ("start" in d) return openForm({
-      title: `جلسة في ${room.name}`, submit: "ابدأ العدّاد", fields: [...(room.multi_price === null ? [] : [{ name: "mode", label: "نوع اللعب", wide: true, options: [["single", `سنجل، ${money(room.hourly_price)} للساعة`], ["multi", `مالتي، ${money(room.multi_price)} للساعة`]] }]), { name: "planned_minutes", label: "المدة", wide: true, options: [["", "وقت مفتوح"], [30, "نص ساعة"], [60, "ساعة"], [90, "ساعة ونص"], [120, "ساعتين"], [180, "3 ساعات"], [240, "4 ساعات"]], required: false }],
+      title: `جلسة في ${room.name}`, submit: "ابدأ العدّاد", fields: [...(room.multi_price === null ? [] : [{ name: "mode", label: "نوع اللعب", wide: true, options: [["single", `سنجل، ${money(room.now?.single ?? room.hourly_price)} للساعة`], ["multi", `مالتي، ${money(room.now?.multi ?? room.multi_price)} للساعة`]] }]), { name: "planned_minutes", label: "المدة", wide: true, options: [["", "وقت مفتوح"], [30, "نص ساعة"], [60, "ساعة"], [90, "ساعة ونص"], [120, "ساعتين"], [180, "3 ساعات"], [240, "4 ساعات"]], required: false }],
       onSubmit: async values => { await api("POST", `/api/rooms/${room.id}/session`, values); await reload(); }
     });
     if (d.mode) return act(button, "POST", `/api/sessions/${room.session.id}/mode`, { mode: d.mode }).then(done => { if (done) toast(`${room.name} بقت ${MODES[d.mode]} من دلوقتي. اللي فات اتحسب بسعره.`); });
@@ -291,13 +293,13 @@ async function dashboardPage(view) {
     if (d.deleteEvent) return openForm({ title: `تحذف ${d.title}؟`, text: "لو البطولة لسه جاية، المشتركين هيوصلهم إشعار بالإلغاء.", submit: "حذف", tone: "bad", onSubmit: async () => { await api("DELETE", `/api/owner/tournaments/${d.deleteEvent}`); await drawEvents(); } });
     if (d.removeItem) return act(button, "DELETE", `/api/sessions/${room.session.id}/items/${d.removeItem}`);
     if ("end" in d) return run(button, async () => {
-      const bill = await api("GET", `/api/sessions/${room.session.id}/bill`);
+      const bill = await api("GET", `/api/sessions/${room.session.id}/bill`), { session } = room;
       openForm({
         title: `حساب ${room.name}`, submit: "إنهاء الجلسة", draft: false,
         html: `<div class="lines"><div class="row between"><span>وقت اللعب، ${bill.minutes} دقيقة</span><span class="num">${money(bill.time_amount)}</span></div><div class="row between"><span>الطلبات</span><span class="num">${money(bill.items_amount)}</span></div></div>`,
-        fields: [{ name: "total", label: "حساب الجلسة (عدّله لو فيه خصم)", type: "number", wide: true, value: bill.total, attrs: { min: 0, step: "any" } }, paidField, ...accounts.debtFields(true)],
-        after: dialog => accounts.debtSetup(dialog),
-        onSubmit: async values => { await api("POST", `/api/sessions/${room.session.id}/end`, values); await reload(); toast(`${room.name} بقت فاضية.${values.on_debt ? " والحساب اتكتب في «الشكك»." : ""}`); }
+        fields: [{ name: "total", label: "حساب الجلسة (عدّله لو فيه خصم)", type: "number", wide: true, value: bill.total, attrs: { min: 0, step: "any" } }, paidField, ...perks.guestFields(session, bill), ...accounts.debtFields(true)],
+        after: dialog => { perks.guestSetup(dialog, bill); accounts.debtSetup(dialog); },
+        onSubmit: async values => { await api("POST", `/api/sessions/${session.id}/end`, values); await reload(); if (values.guest_phone) await perks.receipt(session.id, place.name); toast(`${room.name} بقت فاضية.${values.on_debt ? " والحساب اتكتب في «الشكك»." : ""}`); }
       });
     });
     const edited = place.rooms.find(r => r.id === Number(hit("[data-edit]")?.dataset.edit));
@@ -310,6 +312,7 @@ async function dashboardPage(view) {
     if ("addRoom" in d) return editRoom();
     if ("editRoom" in d) return editRoom(edited);
     if ("deleteRoom" in d) return openForm({ title: `تحذف ${edited.name}؟`, submit: "حذف الروم", tone: "bad", onSubmit: async () => { await api("DELETE", `/api/rooms/${edited.id}`); await refreshMedia(); } });
+    if (d.receipt) return run(button, () => perks.receipt(d.receipt, place.name));
     if (d.photo) return run(button, async () => { await api("DELETE", `/api/place/photos/${d.photo}`); await refreshMedia(); });
   };
   await show(dashboardTab);

@@ -2,6 +2,12 @@
 // Every version in package.json needs an entry here. A version with no items reaches open pages without a message.
 // for: "all", "owner" (people running a place), "staff" (who work for them) or "customer" (also visitors who have not signed in).
 const RELEASES = [
+  { version: "2.13.0", items: [
+    { for: "owner", text: "سعر حسب الوقت: خلّي الصبح أرخص أو الخميس والجمعة أغلى، والعدّاد والحجز يحسبوها لوحدهم." },
+    { for: "owner", text: "نقط الولاء: حدد كام ساعة لعب بساعة هدية من «الأسعار والولاء»." },
+    { for: "owner", text: "فاتورة واتساب: اكتب تليفون العميل وانت بتنهي الجلسة وابعتله الحساب بضغطة، وفيها الوقت والطلبات." },
+    { for: "customer", text: "تابع ساعات اللعب بتاعتك وساعاتك الهدية من «حجوزاتي» في الأماكن اللي بتدّيها." }
+  ] },
   { version: "2.12.0", items: [
     { for: "owner", text: "حسابات للموظفين: اعمل لكل واحد دخول باسمه من «الموظفين»، ومش هيشوف الأرباح ولا التقارير." },
     { for: "owner", text: "الوردية: افتحها بفلوس الدرج واقفلها بالعدّ، وPausa يقولك العجز أو الزيادة على مين." },
