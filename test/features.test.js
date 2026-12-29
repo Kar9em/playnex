@@ -163,3 +163,42 @@ test("loyalty hours add up, pay for a free hour, and reach the right account", a
   const [mine] = ok(await ali("GET", "/api/customer/loyalty"));
   assert.deepEqual([mine.place_name, mine.minutes, mine.gifts], ["loyal", 181, 1]);
 });
+
+test("orders from a table's QR code wait for the place, then land on the bill", async () => {
+  const shop = await place("tables"), other = await place("tables2"), guest = client();
+  const room = ok(await shop("POST", "/api/rooms", { name: "ترابيزة 1", hourly_price: 60 }), 201);
+  const tea = ok(await shop("POST", "/api/owner/menu", { name: "شاي", price: 10, stock: 5 }), 201).id, gone = ok(await shop("POST", "/api/owner/menu", { name: "كيك", price: 30, stock: 0 }), 201).id;
+  const foreign = ok(await other("POST", "/api/owner/menu", { name: "غريب", price: 1 }), 201).id;
+  const [code] = ok(await shop("GET", "/api/owner/qr"));
+  assert.match(code.svg, /^<svg/);
+  assert.equal(ok(await shop("GET", "/api/owner/qr"))[0].url, code.url, "printed codes keep working");
+  assert.ok(!JSON.stringify([ok(await guest("GET", `/api/places/${shop.id}`)), ok(await shop("GET", "/api/me"))]).includes(code.url.split("/t/")[1]), "the secret is only on the code");
+  const url = `/api/table/${code.url.split("/t/")[1]}`, order = items => guest("POST", `${url}/orders`, { items });
+  assert.match(ok(await guest("GET", new URL(code.url).pathname)), /noindex/);
+  assert.equal((await guest("GET", "/api/table/nope")).status, 404);
+  assert.deepEqual(ok(await guest("GET", url)).menu.map(m => [m.name, m.out]), [["شاي", 0], ["كيك", 1]]);
+  for (const [bad, status] of [[[], 400], [[{ id: tea, qty: 0 }], 400], [[{ id: tea, qty: 1.5 }], 400], [[{ id: gone, qty: 1 }], 409], [[{ id: foreign, qty: 1 }], 409]]) assert.equal((await order(bad)).status, status);
+
+  const { key } = ok(await order([{ id: tea, qty: 2, price: 0 }]), 201), stands = async () => ok(await guest("GET", `${url}?keys=${key}`)).orders.map(o => [o.total, o.status]);
+  assert.deepEqual(await stands(), [[20, "pending"]]);
+  assert.deepEqual(ok(await client()("GET", url)).orders, [], "another phone doesn't see it");
+  const waiting = async () => ok(await shop("GET", "/api/owner/board")).orders, stock = async () => ok(await shop("GET", "/api/owner/menu")).find(m => m.id === tea).stock;
+  const [first] = await waiting();
+  assert.equal(await stock(), 5, "nothing is taken before it is accepted");
+  assert.equal((await other("POST", `/api/owner/orders/${first.id}/accept`)).status, 404);
+  ok(await shop("POST", `/api/rooms/${room.id}/session`, {}), 201);
+  assert.deepEqual(ok(await shop("POST", `/api/owner/orders/${first.id}/accept`)), { on_session: true });
+  assert.equal((await shop("POST", `/api/owner/orders/${first.id}/accept`)).status, 409, "once");
+  assert.deepEqual([await stands(), await stock(), (await running(shop, room.id)).items.map(i => [i.name, i.qty, i.price])], [[[20, "accepted"]], 3, [["شاي", 2, 10]]]);
+  ok(await shop("POST", `/api/sessions/${(await running(shop, room.id)).id}/end`, {}));
+
+  for (let i = 0; i < 5; i++) ok(await order([{ id: tea, qty: 1 }]), 201);
+  assert.equal((await order([{ id: tea, qty: 1 }])).status, 429, "a table can't flood the place");
+  const [second, third] = await waiting();
+  assert.deepEqual(ok(await shop("POST", `/api/owner/orders/${second.id}/accept`)), { on_session: false });
+  assert.equal(ok(await shop("GET", "/api/owner/sales"))[0].name, "شاي");
+  ok(await shop("POST", `/api/owner/orders/${third.id}/reject`));
+  assert.equal(await stock(), 2);
+  ok(await shop("POST", "/api/owner/qr/renew"));
+  assert.equal((await guest("GET", url)).status, 404, "old codes stop");
+});

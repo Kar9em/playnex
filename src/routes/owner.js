@@ -9,6 +9,7 @@ const { sendCode, checkCode } = require("../codes");
 const { tellCustomer, ownerSeen } = require("../notify");
 const { logoUpload, photoUpload, saveImages, removeFile, UPLOAD_DIR } = require("../uploads");
 const { sell, takeBack, lowStock } = require("../stock");
+const { waitingAt } = require("./table");
 const { rulesOf, rates, charge } = require("../pricing");
 const loyalty = require("../loyalty");
 const { addDebt } = require("../debts");
@@ -182,7 +183,7 @@ router.get("/owner/board", team, (req, res) => {
     .map(({ rules, ...s }) => ({ ...s, rates: rates(JSON.parse(rules || "[]"), s.hourly_price, sinceOf(s), now + DAY) })), rules = rulesOf(place);
   const shift = openShift(place), staff = Boolean(req.session.staffId);
   res.json({
-    now, shift: shift ? { name: shift.name, opened_at: shift.opened_at } : null,
+    now, shift: shift ? { name: shift.name, opened_at: shift.opened_at } : null, orders: waitingAt(place),
     rooms: db.prepare(`SELECT ${ROOM_FIELDS} FROM rooms WHERE place_id=? ORDER BY id`).all(place).map(room => {
       const session = sessions.find(s => s.room_id === room.id);
       const [today] = rates(rules, room.hourly_price, now, now + 1);

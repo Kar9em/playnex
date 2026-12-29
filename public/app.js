@@ -53,12 +53,13 @@ async function render() {
   cleanup?.(); cleanup = null;
   renderNav();
   const path = location.pathname, view = $("#view");
-  const place = /^\/place\/(\d+)$/.exec(path);
-  $("#back").hidden = path === "/";
+  const place = /^\/place\/(\d+)$/.exec(path), table = /^\/t\/([\w-]+)$/.exec(path);
+  $("#back").hidden = path === "/" || Boolean(table);
   if (rendered || !view.children.length) view.innerHTML = `<p class="muted">جاري التحميل...</p>`; // the first page arrives filled in
   rendered = true;
   try {
     if (place) await placePage(view, place[1]);
+    else if (table) await tablePage(view, table[1]);
     else if (path === "/tournaments") await tournamentsPage(view);
     else if (path === "/account") role === "customer" ? await accountPage(view) : go("/", true);
     else if (path === "/dashboard") role === "owner" ? await dashboardPage(view) : go("/", true);

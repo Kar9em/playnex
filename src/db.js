@@ -179,6 +179,13 @@ CREATE TABLE IF NOT EXISTS loyalty_moves (
  FOREIGN KEY(member_id) REFERENCES loyalty_members(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_loyalty_moves ON loyalty_moves(member_id);
+CREATE TABLE IF NOT EXISTS table_orders (
+ id INTEGER PRIMARY KEY, key TEXT NOT NULL, place_id INTEGER NOT NULL, room_id INTEGER, room_name TEXT NOT NULL, items TEXT NOT NULL, total REAL NOT NULL, note TEXT NOT NULL DEFAULT '',
+ status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','accepted','rejected')), created_at INTEGER NOT NULL,
+ FOREIGN KEY(place_id) REFERENCES places(id) ON DELETE CASCADE,
+ FOREIGN KEY(room_id) REFERENCES rooms(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_table_orders ON table_orders(place_id,status,created_at);
 CREATE TABLE IF NOT EXISTS stock_counts (
  id INTEGER PRIMARY KEY, place_id INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL,
  FOREIGN KEY(place_id) REFERENCES places(id) ON DELETE CASCADE
@@ -208,6 +215,7 @@ ensureColumn("rooms", "console_type", "TEXT DEFAULT 'PS5'");
 ensureColumn("rooms", "controllers", "INTEGER NOT NULL DEFAULT 2");
 // Two players and a full team often pay different rates. Empty: the room has one price.
 ensureColumn("rooms", "multi_price", "REAL");
+ensureColumn("rooms", "qr_token", "TEXT"); // the secret in the table's QR link; empty until the owner opens the codes
 ensureColumn("bookings", "mode", "TEXT NOT NULL DEFAULT 'single'");
 ensureColumn("play_sessions", "mode", "TEXT NOT NULL DEFAULT 'single'");
 // When the rate changes mid-session, carried keeps what was played before rate_since. Empty: one rate since the start.

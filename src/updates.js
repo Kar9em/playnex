@@ -2,6 +2,11 @@
 // Every version in package.json needs an entry here. A version with no items reaches open pages without a message.
 // for: "all", "owner" (people running a place), "staff" (who work for them) or "customer" (also visitors who have not signed in).
 const RELEASES = [
+  { version: "2.14.0", items: [
+    { for: "owner", text: "QR على كل ترابيزة: اطبعه من «QR الطلبات»، والعميل يطلب من المنيو بموبايله والطلب ينزل على حسابه." },
+    { for: "staff", text: "طلبات الترابيزات بتظهر في «النهارده»، وتقبلها بضغطة." },
+    { for: "customer", text: "امسح الكود اللي على الترابيزة واطلب من المنيو بموبايلك." }
+  ] },
   { version: "2.13.0", items: [
     { for: "owner", text: "سعر حسب الوقت: خلّي الصبح أرخص أو الخميس والجمعة أغلى، والعدّاد والحجز يحسبوها لوحدهم." },
     { for: "owner", text: "نقط الولاء: حدد كام ساعة لعب بساعة هدية من «الأسعار والولاء»." },
