@@ -68,6 +68,7 @@ footer { border-top: 1px solid var(--line); padding: 20px; color: var(--muted); 
 
 .offer { padding: 8px 12px; border-radius: 9px; background: #33270c; color: #ffdf9e; overflow-wrap: anywhere; }
 .loyal { padding: 8px 12px; border-radius: 9px; background: #10291f; color: #a8efd3; overflow-wrap: anywhere; }
+.liked { color: #ff5f92; }
 .available { color: var(--free); }
 .occupied { color: var(--busy); }
 
@@ -82,6 +83,7 @@ footer { border-top: 1px solid var(--line); padding: 20px; color: var(--muted); 
 .chips.days { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 6px; }
 .chip { flex: none; background: var(--well); border: 1px solid #41557a; border-radius: 9px; padding: 5px 13px; }
 .chip[aria-pressed=true], .chip[aria-selected=true] { background: #1c66e0; border-color: #1c66e0; font-weight: 700; }
+.chip.taken { color: var(--muted); text-decoration: line-through; }
 .chip:disabled { text-decoration: line-through; }
 .price { font-size: 22px; font-weight: 800; }
 .num { font-variant-numeric: tabular-nums; }

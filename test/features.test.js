@@ -1,6 +1,7 @@
 // The later features, each on its own place: staff and shifts, prices by the clock, loyalty and what follows.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const crypto = require("crypto");
 const { db, time, client, ok, customer } = require("./site");
 
 let phones = 1000;
@@ -201,4 +202,69 @@ test("orders from a table's QR code wait for the place, then land on the bill", 
   assert.equal(await stock(), 2);
   ok(await shop("POST", "/api/owner/qr/renew"));
   assert.equal((await guest("GET", url)).status, 404, "old codes stop");
+});
+
+test("notifications, the waiting list, favourites and where a place is", async () => {
+  const ece = require("http_ece"), { watch } = require("../src/waitlist"), { pointIn } = require("../src/places"), real = globalThis.fetch, sent = [], phone = crypto.createECDH("prime256v1"), secret = crypto.randomBytes(16);
+  phone.generateKeys();
+  // Stands in for the browsers' service, and opens each message as the phone would.
+  globalThis.fetch = async (url, { headers, body }) => {
+    assert.match(headers.Authorization, /^vapid t=/);
+    sent.push([url.split("/").at(-1), JSON.parse(ece.decrypt(body, { version: "aes128gcm", privateKey: phone, authSecret: secret.toString("base64url") })).title]);
+    return new Response(null, { status: url.endsWith("dead") ? 410 : 201 });
+  };
+  const got = () => sent.splice(0);
+  try {
+    const shop = await place("alerts"), room = ok(await shop("POST", "/api/rooms", { name: "روم", hourly_price: 60 }), 201);
+    const ali = await customer("push1@example.com"), mona = await customer("push2@example.com");
+    const keys = { p256dh: phone.getPublicKey("base64url"), auth: secret.toString("base64url") }, device = name => ({ endpoint: `https://fcm.googleapis.com/fcm/send/${name}`, keys });
+    for (const endpoint of ["http://fcm.googleapis.com/x", "https://evil.example/x", "https://fcm.googleapis.com.evil.example/x", "https://127.0.0.1/x", "https://fcm.googleapis.com:8080/x", "junk"]) assert.equal((await ali("POST", "/api/customer/push", { endpoint, keys })).status, 400, endpoint);
+    assert.equal((await client()("POST", "/api/customer/push", device("x"))).status, 401);
+    ok(await ali("POST", "/api/customer/push", device("ali")), 201);
+    ok(await ali("POST", "/api/customer/push", device("dead")), 201);
+    ok(await mona("POST", "/api/customer/push", device("mona")), 201);
+
+    const { days } = ok(await ali("GET", `/api/places/${shop.id}/availability`)), date = days[2].date, look = async () => ok(await ali("GET", `/api/places/${shop.id}/availability?room=${room.id}&date=${date}&hours=1`)).slots[4];
+    const { start } = await look(), pick = { placeId: shop.id, room: room.id, date, hours: 1, start };
+    assert.equal((await mona("POST", "/api/customer/waitlist", pick)).status, 409, "it is free, so book it");
+    ok(await ali("POST", "/api/customer/bookings", { ...pick, name: "علي", phone: "01011111111" }), 201);
+    ok(await mona("POST", "/api/customer/waitlist", pick), 201);
+    ok(await mona("POST", "/api/customer/waitlist", pick), 201);
+    assert.equal(ok(await mona("GET", "/api/customer/waitlist")).length, 1, "waiting twice is waiting once");
+    const [booking] = ok(await shop("GET", "/api/owner/board")).bookings;
+    ok(await shop("POST", `/api/owner/bookings/${booking.id}/confirm`));
+    await new Promise(done => setTimeout(done, 20));
+    assert.deepEqual(got(), [["ali", "حجزك اتأكد"], ["dead", "حجزك اتأكد"]]);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM push_devices WHERE endpoint LIKE '%dead'").get().n, 0, "a device that is gone is forgotten");
+
+    watch(); assert.deepEqual(got(), [], "still taken, and days away");
+    watch(start - 90 * 60000); assert.deepEqual(got(), []);
+    watch(start - 50 * 60000); watch(start - 49 * 60000);
+    assert.deepEqual(got().map(s => s[0]), ["ali"], "one reminder");
+    ok(await ali("POST", `/api/customer/bookings/${booking.id}/cancel`));
+    watch(); watch();
+    assert.deepEqual(got(), [["mona", "الميعاد اللي مستنيه فضي"]], "told once");
+    assert.ok(ok(await mona("GET", "/api/customer/waitlist"))[0].notified_at);
+    ok(await mona("POST", "/api/customer/push/remove", { endpoint: device("mona").endpoint }));
+    ok(await mona("POST", "/api/customer/bookings", { ...pick, name: "منى", phone: "01011111112" }), 201);
+    const [hers] = ok(await shop("GET", "/api/owner/board")).bookings;
+    ok(await shop("POST", `/api/owner/bookings/${hers.id}/reject`));
+    assert.deepEqual(got(), [], "signed out devices hear nothing");
+    watch(start + 1);
+    assert.deepEqual(ok(await mona("GET", "/api/customer/waitlist")), []);
+
+    ok(await ali("PUT", `/api/customer/favorites/${shop.id}`)); ok(await ali("PUT", `/api/customer/favorites/${shop.id}`));
+    assert.equal((await ali("PUT", "/api/customer/favorites/9999")).status, 404);
+    assert.deepEqual([ok(await ali("GET", "/api/customer/favorites")), ok(await mona("GET", "/api/customer/favorites"))], [[shop.id], []]);
+    ok(await ali("DELETE", `/api/customer/favorites/${shop.id}`));
+    assert.deepEqual(ok(await ali("GET", "/api/customer/favorites")), []);
+
+    assert.deepEqual(pointIn("https://www.google.com/maps/place/X/@30.05,31.33,17z/data=!3d30.0561!4d31.3301"), { lat: 30.0561, lng: 31.3301 }, "the pin, not the middle of the view");
+    assert.deepEqual([pointIn("https://maps.google.com/?q=30.1,31.2"), pointIn("https://maps.app.goo.gl/abc"), pointIn("")], [{ lat: 30.1, lng: 31.2 }, null, null]);
+    const where = async () => { const p = ok(await ali("GET", `/api/places/${shop.id}`)); return [p.lat, p.lng]; };
+    assert.deepEqual(await where(), [null, null]);
+    assert.equal((await shop("PUT", "/api/owner/location", { lat: 51.5, lng: 0 })).status, 400);
+    ok(await shop("PUT", "/api/owner/location", { lat: 30.06, lng: 31.34 }));
+    assert.deepEqual(await where(), [30.06, 31.34]);
+  } finally { globalThis.fetch = real; }
 });

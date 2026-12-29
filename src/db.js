@@ -186,6 +186,23 @@ CREATE TABLE IF NOT EXISTS table_orders (
  FOREIGN KEY(room_id) REFERENCES rooms(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_table_orders ON table_orders(place_id,status,created_at);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS push_devices (
+ id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL, endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
+ FOREIGN KEY(customer_id) REFERENCES customers(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS favorites (
+ customer_id INTEGER NOT NULL, place_id INTEGER NOT NULL, PRIMARY KEY(customer_id,place_id),
+ FOREIGN KEY(customer_id) REFERENCES customers(id) ON DELETE CASCADE,
+ FOREIGN KEY(place_id) REFERENCES places(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS waitlist (
+ id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL, place_id INTEGER NOT NULL, room_id INTEGER NOT NULL, start_at INTEGER NOT NULL, end_at INTEGER NOT NULL, created_at INTEGER NOT NULL, notified_at INTEGER,
+ UNIQUE(customer_id,room_id,start_at),
+ FOREIGN KEY(customer_id) REFERENCES customers(id) ON DELETE CASCADE,
+ FOREIGN KEY(place_id) REFERENCES places(id) ON DELETE CASCADE,
+ FOREIGN KEY(room_id) REFERENCES rooms(id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS stock_counts (
  id INTEGER PRIMARY KEY, place_id INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL,
  FOREIGN KEY(place_id) REFERENCES places(id) ON DELETE CASCADE
@@ -216,6 +233,9 @@ ensureColumn("rooms", "controllers", "INTEGER NOT NULL DEFAULT 2");
 // Two players and a full team often pay different rates. Empty: the room has one price.
 ensureColumn("rooms", "multi_price", "REAL");
 ensureColumn("rooms", "qr_token", "TEXT"); // the secret in the table's QR link; empty until the owner opens the codes
+ensureColumn("bookings", "reminded", "INTEGER NOT NULL DEFAULT 0");
+ensureColumn("places", "lat", "REAL"); // set by the owner standing at the place; empty: taken from the map link when it has them
+ensureColumn("places", "lng", "REAL");
 ensureColumn("bookings", "mode", "TEXT NOT NULL DEFAULT 'single'");
 ensureColumn("play_sessions", "mode", "TEXT NOT NULL DEFAULT 'single'");
 // When the rate changes mid-session, carried keeps what was played before rate_since. Empty: one rate since the start.

@@ -45,7 +45,7 @@ $("#nav").addEventListener("click", event => {
   const button = event.target.closest("[data-nav]"), action = button?.dataset.nav;
   if (action === "customer") customerLogin(() => location.pathname === "/" ? go("/account") : render());
   if (action === "owner") ownerLogin();
-  if (action === "logout") run(button, async () => { await api("POST", "/api/logout"); forgetVisitor(); role = null; await go("/"); });
+  if (action === "logout") run(button, async () => { if (role === "customer") await alerts.off().catch(() => {}); await api("POST", "/api/logout"); forgetVisitor(); role = null; await go("/"); });
 });
 
 let rendered = false;
@@ -71,10 +71,22 @@ async function render() {
 }
 
 /* Directory */
+/** Asks the device where it is. The position stays on this device, except for an owner who saves their place's. */
+const whereAmI = () => new Promise((resolve, reject) => {
+  if (!navigator.geolocation) return reject(new Error("المتصفح ده مش بيعرف يحدد الموقع."));
+  navigator.geolocation.getCurrentPosition(({ coords }) => resolve({ lat: coords.latitude, lng: coords.longitude }),
+    ({ code }) => reject(new Error(code === 1 ? "اسمح للموقع إنه يعرف مكانك وحاول تاني." : "مقدرناش نحدد مكانك. افتح الـ GPS وحاول تاني.")), { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+});
+function kilometers(a, b) {
+  const rad = Math.PI / 180, h = Math.sin((b.lat - a.lat) * rad / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin((b.lng - a.lng) * rad / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(h));
+}
+const distanceText = km => km < 1 ? `على بعد ${Math.max(50, Math.round(km * 20) * 50)} متر` : `على بعد ${km.toLocaleString(LOCALE, { maximumFractionDigits: km < 10 ? 1 : 0 })} كم`;
 const filters = { q: "", type: "", governorate: "", console: "", sort: "new", ...visit.get("filters") };
 async function homePage(view) {
   document.title = "Pausa | احجز روم بلايستيشن";
-  let places = await api("GET", "/api/places");
+  let places = await api("GET", "/api/places"), here = visit.get("here"), liked = new Set(role === "customer" ? await api("GET", "/api/customer/favorites").catch(() => []) : []), onlyLiked = liked.size > 0 && Boolean(visit.get("liked"));
+  if (filters.sort === "near" && !here) filters.sort = "new";
   const option = (value, label, key) => `<option value="${esc(value)}" ${filters[key] === value ? "selected" : ""}>${esc(label)}</option>`;
   view.innerHTML = `
     <section class="lead stack"><h1>اختار مكانك واحجز <span>ميعادك</span></h1><p class="muted">أسعار ومواعيد مراكز البلايستيشن والكافيهات قبل ما تنزل.</p></section>
@@ -84,8 +96,9 @@ async function homePage(view) {
         <select class="bare" name="type" aria-label="نوع المكان">${option("", "كل الأنواع", "type")}${Object.entries(TYPES).map(([v, l]) => option(v, l, "type")).join("")}</select>
         <select class="bare" name="governorate" aria-label="المحافظة">${option("", "كل المحافظات", "governorate")}${meta.governorates.map(g => option(g, g, "governorate")).join("")}</select>
         <select class="bare" name="console" aria-label="الجهاز">${option("", "كل الأجهزة", "console")}${meta.consoles.map(c => option(c, CONSOLE(c), "console")).join("")}</select>
-        <select class="bare" name="sort" aria-label="الترتيب">${option("new", "الأحدث", "sort")}${option("price", "الأرخص", "sort")}${option("rating", "الأعلى تقييماً", "sort")}</select>
+        <select class="bare" name="sort" aria-label="الترتيب">${option("new", "الأحدث", "sort")}${option("price", "الأرخص", "sort")}${option("rating", "الأعلى تقييماً", "sort")}${option("near", "الأقرب ليا", "sort")}</select>
       </div>
+      ${liked.size ? `<div><button type="button" class="chip" id="liked" aria-pressed="${onlyLiked}">♥ المفضلة بس</button></div>` : ""}
       <p class="muted" id="count" role="status"></p>
     </form>
     <div class="grid" id="grid" style="margin-top:16px"></div>`;
@@ -94,21 +107,31 @@ async function homePage(view) {
     const words = filters.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const list = places.filter(p => {
       const text = [p.name, p.governorate, p.area, p.address].join(" ").toLowerCase();
-      return words.every(w => text.includes(w)) && (!filters.type || p.type === filters.type) && (!filters.governorate || p.governorate === filters.governorate) &&
+      return (!onlyLiked || liked.has(p.id)) && words.every(w => text.includes(w)) && (!filters.type || p.type === filters.type) && (!filters.governorate || p.governorate === filters.governorate) &&
         (!filters.console || p.rooms.some(r => r.console_type === filters.console));
     });
     if (filters.sort === "price") list.sort((a, b) => cheapest(a) - cheapest(b));
     if (filters.sort === "rating") list.sort((a, b) => (b.rating || 0) - (a.rating || 0) || b.review_count - a.review_count);
+    const far = p => here && p.lat !== null ? kilometers(here, p) : Infinity;
+    if (filters.sort === "near") list.sort((a, b) => far(a) - far(b) || 0);
     $("#count").textContent = `عدد الأماكن: ${list.length}`;
     morph($("#grid"), list.map(p => `
       <a class="panel card" href="/place/${p.id}" data-go>
-        <div class="who">${logoHtml(p)}<div><h3>${esc(p.name)}</h3><p class="muted small">${TYPES[p.type]}${p.area || p.governorate ? ` في ${esc([p.area, p.governorate].filter(Boolean).join("، "))}` : ""}</p></div></div>
-        <p class="small">${[p.rooms.length ? devices(p.rooms) : "لسه مفيش رومات", p.open_now === null ? "" : p.open_now ? `<span class="available">مفتوح دلوقتي</span>` : `<span class="occupied">مقفول دلوقتي</span>`].filter(Boolean).join("، ")}</p>
+        <div class="who">${logoHtml(p)}<div><h3>${liked.has(p.id) ? `<span class="liked" aria-label="في المفضلة">♥</span> ` : ""}${esc(p.name)}</h3><p class="muted small">${TYPES[p.type]}${p.area || p.governorate ? ` في ${esc([p.area, p.governorate].filter(Boolean).join("، "))}` : ""}</p></div></div>
+        <p class="small">${[p.rooms.length ? devices(p.rooms) : "لسه مفيش رومات", p.open_now === null ? "" : p.open_now ? `<span class="available">مفتوح دلوقتي</span>` : `<span class="occupied">مقفول دلوقتي</span>`, filters.sort === "near" && far(p) < Infinity ? distanceText(far(p)) : ""].filter(Boolean).join("، ")}</p>
         <div class="row between"><span>${p.rooms.length ? `من <strong class="num">${money(cheapest(p))}</strong> للساعة` : ""}</span><span>${ratingText(p)}</span></div>${offerHtml(p)}
       </a>`).join("") || `<div class="empty wide">${places.length ? "مفيش مكان بالمواصفات دي. جرّب تشيل فلتر." : "لسه مفيش أماكن موثّقة على Pausa."}</div>`);
   };
   const form = $("#filters");
-  form.oninput = () => { for (const key of Object.keys(filters)) filters[key] = form.elements[key].value; visit.set("filters", filters); draw(); };
+  if ($("#liked")) $("#liked").onclick = ({ target }) => { onlyLiked = !onlyLiked; visit.set("liked", onlyLiked); target.setAttribute("aria-pressed", String(onlyLiked)); draw(); };
+  form.oninput = async () => {
+    const sort = form.elements.sort, before = filters.sort;
+    if (sort.value === "near" && !here) {
+      sort.disabled = true;
+      try { here = await whereAmI(); visit.set("here", here); } catch (error) { sort.value = before; toast(error.message, true); } finally { sort.disabled = false; }
+    }
+    for (const key of Object.keys(filters)) filters[key] = form.elements[key].value; visit.set("filters", filters); draw();
+  };
   form.onsubmit = event => event.preventDefault();
   draw();
   cleanup = stayLive("public", async () => { const fresh = await api("GET", "/api/places"); if (form.isConnected) { places = fresh; draw(); } });
@@ -116,7 +139,7 @@ async function homePage(view) {
 
 /* Place and booking */
 async function placePage(view, id) {
-  const load = () => Promise.all([api("GET", `/api/places/${id}`), api("GET", `/api/places/${id}/menu`), api("GET", "/api/tournaments")]);
+  const load = () => Promise.all([api("GET", `/api/places/${id}`), api("GET", `/api/places/${id}/menu`), api("GET", "/api/tournaments"), role === "customer" ? api("GET", "/api/customer/favorites").then(ids => ids.includes(Number(id))) : false]);
   let data = await load(), booking;
   view.innerHTML = placeHtml(...data);
   const page = view.firstChild;
@@ -138,13 +161,14 @@ async function placePage(view, id) {
   page.onclick = event => {
     const message = event.target.closest("#message");
     if (message) asCustomer(() => run(message, async () => openChat((await api("POST", "/api/customer/conversations", { placeId: data[0].id })).id, "customer", data[0].name)));
+    else if (event.target.closest("#like")) asCustomer(() => run(event.target.closest("#like"), async () => { await api(data[3] ? "DELETE" : "PUT", `/api/customer/favorites/${data[0].id}`); toast(data[3] ? "اتشال من المفضلة." : "اتحفظ في المفضلة."); await refresh(); }));
     else if (event.target.closest("#rate")) asCustomer(() => rateForm(data[0].id, refresh));
     else if (event.target.closest("#events")) tournamentClicks(event);
   };
   await drawBooking();
   if (page.isConnected) cleanup = stayLive(id, refresh);
 }
-function placeHtml(p, menu, events) {
+function placeHtml(p, menu, events, liked) {
   const here = events.filter(t => t.place_id === p.id);
   document.title = `${p.name}، ${TYPES[p.type]}${p.area || p.governorate ? ` في ${[p.area, p.governorate].filter(Boolean).join("، ")}` : ""} | Pausa`; // same as seo.js
   const phones = [p.phone, p.secondary_phone].filter(Boolean).map(n => `<a class="ltr" href="tel:${esc(n)}">${esc(n)}</a>`).join(" و ");
@@ -156,7 +180,7 @@ function placeHtml(p, menu, events) {
   return `<div class="stack">
     <div class="row between">
       <div class="who">${logoHtml(p)}<div><h1>${esc(p.name)}</h1><p>${TYPES[p.type]} <span class="verified">✓ موثّق</span> ${p.open_now === null ? "" : p.open_now ? `<span class="available small">مفتوح دلوقتي</span>` : `<span class="occupied small">مقفول دلوقتي</span>`}</p></div></div>
-      <div>${ratingText(p)}</div>
+      <div class="row">${ratingText(p)}${role === "owner" ? "" : `<button class="btn ghost slim" id="like" aria-pressed="${liked}">${liked ? `<span class="liked">♥</span> في المفضلة` : "♡ ضيف للمفضلة"}</button>`}</div>
     </div>
     ${offerHtml(p)}${p.loyalty_hours ? `<p class="loyal"><strong>نقط الولاء:</strong> ${loyaltyRule(p.loyalty_hours)}. قول رقم تليفونك وانت بتحاسب.</p>` : ""}
     ${p.photos.length ? `<div class="photos" tabindex="0" aria-label="صور المكان">${p.photos.map((x, i) => `<img src="${esc(x.url)}" alt="${esc(p.name)}، صورة ${i + 1}" loading="lazy">`).join("")}</div>` : ""}
@@ -203,7 +227,7 @@ async function bookingPanel(box, p) {
       ${room.multi_price === null ? "" : `<div class="stack" style="gap:6px"><span class="muted small">نوع اللعب</span><div class="chips">${chip("mode", "single", `سنجل، ${money(room.hourly_price)}`)}${chip("mode", "multi", `مالتي، ${money(room.multi_price)}`)}</div></div>`}
       <div class="stack" style="gap:6px"><span class="muted small">اليوم</span><div class="chips days">${open.map(d => chip("date", d.date, dayName(d.date))).join("")}</div></div>
       <div class="stack" style="gap:6px"><span class="muted small">المدة</span><div class="chips">${[[1, "ساعة"], [1.5, "ساعة ونص"], [2, "ساعتين"], [3, "3 ساعات"], [4, "4 ساعات"], [6, "6 ساعات"]].map(([h, l]) => chip("hours", h, l)).join("")}</div></div>
-      <div class="stack" style="gap:6px"><span class="muted small">بداية الحجز</span><div class="chips">${slots.map(s => s.free ? chip("start", s.start, clock(s.start)) : `<button type="button" class="chip" disabled>${clock(s.start)}</button>`).join("") || `<p class="muted">مفيش مواعيد فاضلة بالمدة دي في اليوم ده.</p>`}</div></div>
+      <div class="stack" style="gap:6px"><span class="muted small">بداية الحجز</span><div class="chips">${slots.map(s => s.free ? chip("start", s.start, clock(s.start)) : `<button type="button" class="chip taken" data-wait="${s.start}" aria-label="${clock(s.start)} محجوز، بلغني لو فضي">${clock(s.start)}</button>`).join("") || `<p class="muted">مفيش مواعيد فاضلة بالمدة دي في اليوم ده.</p>`}</div>${slots.some(s => !s.free) ? `<p class="muted small">المشطوب محجوز. دوس عليه ونبلغك لو فضي.</p>` : ""}</div>
       <div class="row between"><span class="price num">${slot ? money(state.mode === "multi" ? slot.multi : slot.price) : p.price_rules.length ? "" : money((state.mode === "multi" ? room.multi_price : room.hourly_price) * state.hours)}</span><button class="btn" data-book ${state.start ? "" : "disabled"}>${state.start ? "كمّل الحجز" : "اختار ميعاد"}</button></div>
       <p class="muted small">الدفع في المكان. الحجز بيتأكد لما المكان يوافق عليه.</p>`);
   }
@@ -216,6 +240,11 @@ async function bookingPanel(box, p) {
       draw().then(() => $(`[data-key="${key}"][data-value="${value}"]`, area)?.focus()).catch(error => toast(error.message, true));
     }
     const pick = { ...state }; // the page may update itself behind the form
+    const wait = event.target.closest("[data-wait]");
+    if (wait) asCustomer(() => openForm({
+      title: "نبلغك لو فضي؟", text: `${p.rooms.find(r => r.id === pick.room).name}، ${dayAndTime(Number(wait.dataset.wait))}. أول ما الميعاد يفضى هيوصلك خبر، واللي يحجز الأول ياخده.`, submit: "بلغوني",
+      onSubmit: async () => { await api("POST", "/api/customer/waitlist", { placeId: p.id, room: pick.room, date: pick.date, hours: pick.hours, start: Number(wait.dataset.wait) }); toast("انت في قايمة الانتظار. هتلاقيها في «حجوزاتي»."); }
+    }));
     if (book) asCustomer(async () => {
       const { customer } = await api("GET", "/api/customer/me");
       openForm({
@@ -352,11 +381,11 @@ const BOOKING = { pending: "مستني موافقة المكان", confirmed: "�
 async function accountPage(view) {
   document.title = "حجوزاتي | Pausa";
   const { customer } = await api("GET", "/api/customer/me");
-  view.innerHTML = `<div class="split"><section class="panel stack"><div><h1>حجوزاتي</h1><p class="muted small">داخل بـ <bdi>${esc(customer.contact)}</bdi></p></div><div class="lines" id="bookings"></div></section><div class="stack"><section class="panel stack" id="loyalty" hidden></section><section class="panel stack"><h2>رسايلي</h2><div id="chats"></div></section></div></div>`;
+  view.innerHTML = `<div class="split"><section class="panel stack"><div><h1>حجوزاتي</h1><p class="muted small">داخل بـ <bdi>${esc(customer.contact)}</bdi></p></div><div class="lines" id="bookings"></div></section><div class="stack"><section class="panel stack" id="alerts"></section><section class="panel stack" id="waiting" hidden></section><section class="panel stack" id="loyalty" hidden></section><section class="panel stack"><h2>رسايلي</h2><div id="chats"></div></section></div></div>`;
   let last = "";
   async function refresh() {
-    const [bookings, chats, loyalty] = await Promise.all([api("GET", "/api/customer/bookings"), api("GET", "/api/customer/conversations"), api("GET", "/api/customer/loyalty")]);
-    const now = JSON.stringify([bookings, chats, loyalty]);
+    const [bookings, chats, loyalty, waiting] = await Promise.all([api("GET", "/api/customer/bookings"), api("GET", "/api/customer/conversations"), api("GET", "/api/customer/loyalty"), api("GET", "/api/customer/waitlist")]);
+    const now = JSON.stringify([bookings, chats, loyalty, waiting]);
     if (now === last || !$("#bookings")) return;
     last = now;
     morph($("#bookings"), bookings.map(b => {
@@ -366,13 +395,18 @@ async function accountPage(view) {
       <div class="row between"><span class="muted small">كود <span class="ltr">${esc(b.code)}</span>، ${money(b.price)}</span>
       ${["pending", "confirmed"].includes(b.status) && b.start_at > Date.now() ? `<button class="btn ghost slim" data-cancel="${b.id}">إلغاء الحجز</button>` : ""}${b.can_review ? `<button class="btn slim" data-review="${b.place_id}">قيّم المكان</button>` : ""}</div></div>`;
     }).join("") || `<p class="muted">لسه ما حجزتش. <a href="/" data-go>شوف الأماكن</a></p>`);
+    $("#waiting").hidden = !waiting.length;
+    morph($("#waiting"), `<h2>قايمة الانتظار</h2><div class="lines">${waiting.map(w => `<div class="row between" data-id="${w.id}"><div><a href="/place/${w.place_id}" data-go><strong>${esc(w.place_name)}</strong></a><p class="small">${esc(w.room_name)}، ${dayAndTime(w.start_at)}</p>${w.notified_at ? `<p class="small available">فضي، وبلغناك. احجزه لو لسه متاح.</p>` : ""}</div><button class="btn ghost slim" data-unwait="${w.id}">شيل</button></div>`).join("")}</div>`);
     $("#loyalty").hidden = !loyalty.length;
     morph($("#loyalty"), `<h2>ساعات الولاء</h2><div class="lines">${loyalty.map(l => `<div><div class="row between"><a href="/place/${l.place_id}" data-go><strong>${esc(l.place_name)}</strong></a>${l.gifts ? `<span class="badge confirmed">ليك ${hoursLabel(l.gifts * 60)} هدية</span>` : ""}</div>
       <p class="muted small">رصيدك ${hoursLabel(l.minutes)}، و${loyaltyRule(l.hours)}.</p></div>`).join("")}</div>`);
     morph($("#chats"), threads(chats.map(c => ({ ...c, title: c.place_name })), "لسه مفيش رسايل."));
   }
+  alerts.panel($("#alerts")).catch(() => {});
   await refresh();
   view.firstChild.onclick = event => {
+    const unwait = event.target.closest("[data-unwait]");
+    if (unwait) run(unwait, async () => { await api("DELETE", `/api/customer/waitlist/${unwait.dataset.unwait}`); await refresh(); });
     const cancel = event.target.closest("[data-cancel]"), review = event.target.closest("[data-review]"), chat = event.target.closest("[data-chat]");
     if (cancel) openForm({ title: "تلغي الحجز؟", text: "الميعاد هيرجع متاح لغيرك.", submit: "إلغاء الحجز", tone: "bad", onSubmit: async () => { await api("POST", `/api/customer/bookings/${cancel.dataset.cancel}/cancel`); await refresh(); } });
     if (review) rateForm(Number(review.dataset.review), refresh).catch(error => toast(error.message, true));

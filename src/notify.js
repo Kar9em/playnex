@@ -1,7 +1,10 @@
 const db = require("./db");
 const mail = require("./mail");
+const { push } = require("./push");
 
-function tellCustomer(id, subject, text) {
+/** An email, and a notification on the devices that have them on. */
+function tellCustomer(id, subject, text, url) {
+  push(id, subject.replace(" على Pausa", ""), text, url);
   const { contact, contact_type } = db.prepare("SELECT contact,contact_type FROM customers WHERE id=?").get(id);
   if (contact_type === "email") mail.notify(contact, subject, text);
 }

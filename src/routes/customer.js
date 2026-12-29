@@ -2,6 +2,8 @@ const router = require("express").Router();
 const db = require("../db");
 const { listedPlace } = require("../places");
 const bookings = require("../bookings");
+const push = require("../push");
+const waitlist = require("../waitlist");
 const { ofCustomer } = require("../loyalty");
 const { sendCode, checkCode } = require("../codes");
 const { tellOwner } = require("../notify");
@@ -75,6 +77,27 @@ router.post("/bookings/:id/cancel", wrap((req, res) => {
   tellOwner(row.place_id, "إلغاء حجز على Pausa", `العميل ${row.customer_name} لغى حجز ${row.room_name} في ${row.name} (كود ${row.code}).`);
   res.json({ success: true });
 }));
+
+router.get("/push", (_req, res) => res.json({ key: push.publicKey }));
+router.post("/push", wrap((req, res) => { push.subscribe(req.session.customerId, req.body); res.status(201).json({ success: true }); }));
+router.post("/push/remove", (req, res) => { push.unsubscribe(req.session.customerId, req.body.endpoint); res.json({ success: true }); });
+
+router.get("/favorites", (req, res) => res.json(db.prepare("SELECT place_id FROM favorites WHERE customer_id=?").all(req.session.customerId).map(f => f.place_id)));
+router.put("/favorites/:place", wrap((req, res) => {
+  const place = listedPlace(req.params.place) || fail(404, "المكان غير موجود.");
+  db.prepare("INSERT OR IGNORE INTO favorites(customer_id,place_id) VALUES(?,?)").run(req.session.customerId, place.id);
+  res.json({ success: true });
+}));
+router.delete("/favorites/:place", (req, res) => { db.prepare("DELETE FROM favorites WHERE customer_id=? AND place_id=?").run(req.session.customerId, req.params.place); res.json({ success: true }); });
+
+router.get("/waitlist", (req, res) => res.json(waitlist.waitingOf(req.session.customerId)));
+router.post("/waitlist", limit("booking", 30, 3600000), wrap((req, res) => {
+  const place = listedPlace(req.body.placeId) || fail(404, "المكان غير موجود.");
+  if (!place.booking_enabled) fail(409, "المكان ده مش بيستقبل حجوزات من الموقع دلوقتي.");
+  waitlist.join(place, req.session.customerId, req.body);
+  res.status(201).json({ success: true });
+}));
+router.delete("/waitlist/:id", (req, res) => { db.prepare("DELETE FROM waitlist WHERE id=? AND customer_id=?").run(req.params.id, req.session.customerId); res.json({ success: true }); });
 
 router.post("/reviews", limit("review", 20, 3600000), wrap((req, res) => {
   const rating = Number(req.body.rating), author = clean(req.body.name).split(/\s+/)[0].slice(0, 30);

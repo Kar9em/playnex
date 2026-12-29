@@ -137,7 +137,7 @@ async function dashboardPage(view) {
 
   /* Place details */
   const timeValue = m => m === null ? "" : `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
-  const partsOf = p => JSON.stringify([p.rooms, p.photos, p.logo, p.offer, p.offer_until]);
+  const partsOf = p => JSON.stringify([p.rooms, p.photos, p.logo, p.offer, p.offer_until, p.located]);
   let drawnParts;
   function drawPlace() {
     drawnParts = partsOf(place);
@@ -146,6 +146,7 @@ async function dashboardPage(view) {
         <div class="lines">${place.rooms.map(r => `<div class="row between" data-edit="${r.id}"><div><strong>${esc(r.name)}</strong><p class="muted small">${consoleHtml(r.console_type)}، ${r.controllers} دراع، ${rateText(r)}</p></div><div class="row"><button class="btn ghost slim" data-edit-room>تعديل</button><button class="btn ghost slim" data-delete-room>حذف</button></div></div>`).join("") || `<p class="muted">لسه مفيش رومات.</p>`}</div></section>
       <section class="panel stack"><div class="row between"><h2>عرض على صفحتك</h2><div class="row"><button class="btn slim" data-offer>${place.offer ? "تعديل" : "+ عرض"}</button>${place.offer ? `<button class="btn ghost slim" data-offer-off>شيل العرض</button>` : ""}</div></div>
         ${place.offer ? `${offerHtml(place)}${place.offer_until && place.offer_until < isoDay(now() - 6 * 3600000) ? `<p class="muted small">العرض ده خلص ومش ظاهر للعملاء.</p>` : ""}` : `<p class="muted">اكتب عرض زي «ساعتين والتالتة هدية»، وهيظهر للعملاء على كارت المكان وصفحته.</p>`}</section>
+      <section class="panel stack"><h2>الموقع على الخريطة</h2><p class="muted">${place.located ? "موقعك متحدد، ومكانك بيظهر للي بيدوّر على «الأقرب ليا»." : "لسه مش متحدد. وانت في المكان، افتح الصفحة من موبايلك ودوس الزرار، عشان تظهر للي بيدوّر على «الأقرب ليا»."}</p><div><button class="btn ${place.located ? "ghost" : ""} slim" data-locate>${place.located ? "حدّده تاني من هنا" : "أنا في المكان دلوقتي، حدّد موقعي"}</button></div></section>
       <section class="panel stack"><h2>الصور</h2><div class="row"><div class="logo">${place.logo ? `<img src="${esc(place.logo)}" alt="اللوجو">` : "؟"}</div><label class="field">اللوجو (لحد 2MB)<input type="file" id="logo" accept="image/png,image/jpeg,image/webp"></label></div>
         <div class="thumbs">${place.photos.map(x => `<figure><img src="${esc(x.url)}" alt=""><button class="link small" data-photo="${x.id}">حذف</button></figure>`).join("")}</div>
         <label class="field">ضيف صور للمكان (لحد 8 صور، 5MB للصورة)<input type="file" id="photos" multiple accept="image/png,image/jpeg,image/webp"></label></section>
@@ -314,6 +315,7 @@ async function dashboardPage(view) {
       onSubmit: async values => { await api("PUT", "/api/owner/offer", values); await refreshMedia(); toast("العرض ظاهر على صفحتك."); }
     });
     if ("offerOff" in d) return run(button, async () => { await api("PUT", "/api/owner/offer", { offer: "" }); await refreshMedia(); toast("العرض اتشال."); });
+    if ("locate" in d) return run(button, async () => { await api("PUT", "/api/owner/location", await whereAmI()); await refreshMedia(); toast("موقع مكانك اتحفظ."); });
     if ("addRoom" in d) return editRoom();
     if ("editRoom" in d) return editRoom(edited);
     if ("deleteRoom" in d) return openForm({ title: `تحذف ${edited.name}؟`, submit: "حذف الروم", tone: "bad", onSubmit: async () => { await api("DELETE", `/api/rooms/${edited.id}`); await refreshMedia(); } });

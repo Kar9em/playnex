@@ -26,4 +26,6 @@ const daily = () => {
 };
 daily();
 setInterval(daily, 6 * 3600000).unref();
+const { watch } = require("./src/waitlist");
+setInterval(() => { try { watch(); } catch (error) { console.error("Reminders:", error.message); } }, 60000).unref();
 app.listen(config.PORT, () => console.log(`Pausa: http://localhost:${config.PORT}`));

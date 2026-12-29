@@ -12,6 +12,8 @@ const { sell, takeBack, lowStock } = require("../stock");
 const { waitingAt } = require("./table");
 const { rulesOf, rates, charge } = require("../pricing");
 const loyalty = require("../loyalty");
+const { push } = require("../push");
+const { REMIND } = require("../waitlist");
 const { addDebt } = require("../debts");
 const { incomeSince } = require("../reports");
 const { staffNamed } = require("../staff");
@@ -111,6 +113,13 @@ router.put("/owner/offer", owner, wrap((req, res) => {
   const text = clean(req.body.offer).slice(0, 140), until = clean(req.body.offer_until);
   if (text && until && (!isDate(until) || until < businessDate())) fail(400, "آخر يوم للعرض لازم يكون النهارده أو بعده.");
   db.prepare("UPDATE places SET offer=?,offer_until=? WHERE id=?").run(text, text ? until : "", req.session.placeId);
+  res.json({ success: true });
+}));
+/** Read by the owner's phone while standing at the place. */
+router.put("/owner/location", owner, wrap((req, res) => {
+  const lat = Number(req.body.lat), lng = Number(req.body.lng);
+  if (!(lat >= 21 && lat <= 32.5 && lng >= 24 && lng <= 37.5)) fail(400, "الموقع ده بره مصر. افتح الـ GPS وحاول تاني من المكان نفسه.");
+  db.prepare("UPDATE places SET lat=?,lng=? WHERE id=?").run(lat, lng, req.session.placeId);
   res.json({ success: true });
 }));
 router.post("/place/logo", owner, logoUpload, wrap((req, res) => {
@@ -308,9 +317,14 @@ router.post("/owner/bookings/:id/:action", team, wrap((req, res) => {
   if (action === "confirm" && booking.start_at <= now) fail(409, "ميعاد الحجز عدى.");
   if (["complete", "no_show"].includes(action) && booking.start_at > now) fail(409, "ميعاد الحجز لسه ما جاش.");
   db.prepare("UPDATE bookings SET status=? WHERE id=?").run(to, booking.id);
-  // The customer sees every answer in their account. Only losing a confirmed booking is worth an email.
+  // The customer sees every answer in their account and on their phone. Only losing a confirmed booking is worth an email too.
+  const place = db.prepare("SELECT name FROM places WHERE id=?").get(booking.place_id);
+  if (action === "confirm") {
+    if (booking.start_at - now < REMIND * 1.25) db.prepare("UPDATE bookings SET reminded=1 WHERE id=?").run(booking.id); // this news is reminder enough
+    push(booking.customer_id, "حجزك اتأكد", `${place.name} وافق على حجزك: ${booking.room_name}، كود ${booking.code}.`);
+  }
+  if (action === "reject") push(booking.customer_id, "المكان رفض طلب الحجز", `${place.name} مش هيقدر يستقبلك في الميعاد ده. جرّب ميعاد تاني.`, `/place/${booking.place_id}`);
   if (action === "cancel") {
-    const place = db.prepare("SELECT name FROM places WHERE id=?").get(booking.place_id);
     tellCustomer(booking.customer_id, "حجزك على Pausa اتلغى", `حجزك في ${place.name} (${booking.room_name}، كود ${booking.code}) اتلغى من المكان.`);
   }
   res.json({ success: true });

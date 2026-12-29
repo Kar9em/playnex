@@ -62,4 +62,4 @@ const create = db.transaction((place, customerId, input, { name, phone, note }) 
   return db.prepare("SELECT * FROM bookings WHERE id=?").get(id);
 });
 
-module.exports = { HOLDING, DAYS_AHEAD, bookableDays, slots, readRequest, create };
+module.exports = { busyRanges, HOLDING, DAYS_AHEAD, bookableDays, slots, readRequest, create };
