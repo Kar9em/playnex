@@ -44,12 +44,13 @@ function report(placeId, from, to) {
   const lost = kind => -sum(losses.filter(m => m.kind === kind), m => m.qty * (m.unit_cost || 0));
   const total = {
     play: sum(sessions, s => s.time_amount), buffet: sum(sold, i => i.price * i.qty), other: sum(income, e => e.amount),
-    discounts: sum(sessions, s => s.time_amount + s.items_amount - s.total),
+    // Prepaid: play time that a package or a free loyalty hour covered.
+    prepaid: sum(sessions, s => s.package_value + s.gift), discounts: sum(sessions, s => s.time_amount + s.items_amount - s.total - s.package_value - s.gift),
     buffet_cost: sum(sold, i => (i.unit_cost || 0) * i.qty), materials: lost("used"), waste: lost("waste"), shortage: lost("count"),
     expenses: sum(expenses, e => e.amount), purchases: sum(purchases, p => p.total),
     debt_added: owed(["session", "sale"]), debt_paid: owed(["payment"])
   };
-  total.revenue = total.play + total.buffet + total.other - total.discounts;
+  total.revenue = total.play + total.buffet + total.other - total.discounts - total.prepaid;
   total.profit = total.revenue - total.buffet_cost - total.materials - total.waste - total.shortage - total.expenses;
   // Income that is still owed is not in the drawer yet. Debts typed by hand were never income here.
   total.cash = total.revenue - total.debt_added + total.debt_paid - total.expenses - total.purchases;

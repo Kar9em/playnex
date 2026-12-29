@@ -2,21 +2,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("crypto");
-const { db, time, client, ok, customer } = require("./site");
-
-let phones = 1000;
-/** A registered place, approved and open all day. The call it returns also has .id. */
-async function place(username, extra = {}) {
-  const call = client(), phone = `0120000${++phones}`;
-  const { id } = ok(await call("POST", "/api/owner/register", { name: username, type: "playstation", username, email: `${username}@example.com`, phone, password: "password-1" }), 201);
-  ok(await call("PUT", "/api/place", { name: username, phone, open_time: "00:00", close_time: "00:00", closed_days: [], booking_enabled: true, ...extra }));
-  db.prepare("INSERT INTO business_applications(place_id,business_email,phone,address,status) VALUES(?,'','','','approved')").run(id);
-  return Object.assign(call, { id });
-}
-const near = (n, want, by = 2) => assert.ok(Math.abs(n - want) <= by, `${n} is not about ${want}`);
-const HOUR = 3600000;
-const running = async (call, roomId) => ok(await call("GET", "/api/owner/board")).rooms.find(r => r.id === roomId).session;
-const wind = (id, ms) => db.prepare("UPDATE play_sessions SET started_at=started_at-@ms,rate_since=rate_since-@ms WHERE id=@id").run({ ms, id });
+const { db, time, client, ok, customer, place, near, running, wind, HOUR } = require("./site");
 
 test("staff work the floor without seeing profit, and a shift says what is missing from the drawer", async () => {
   const shop = client(), sara = client(), omar = client(), today = time.businessDate();
@@ -155,13 +141,13 @@ test("loyalty hours add up, pay for a free hour, and reach the right account", a
   // Writing someone's number on an account shows nothing. Coming on a booking with it does.
   const ali = await customer("loyal@example.com");
   db.prepare("UPDATE customers SET phone=? WHERE contact='loyal@example.com'").run(phone);
-  assert.deepEqual(ok(await ali("GET", "/api/customer/loyalty")), []);
+  assert.deepEqual(ok(await ali("GET", "/api/customer/loyalty")), { points: [], packages: [] });
   const { days } = ok(await ali("GET", `/api/places/${shop.id}/availability`)), date = days[1].date, [slot] = ok(await ali("GET", `/api/places/${shop.id}/availability?room=${room.id}&date=${date}&hours=1`)).slots;
   ok(await ali("POST", "/api/customer/bookings", { placeId: shop.id, room: room.id, date, hours: 1, start: slot.start, name: "علي", phone }), 201);
   const [booking] = ok(await shop("GET", "/api/owner/board")).bookings;
   ok(await shop("POST", `/api/owner/bookings/${booking.id}/confirm`));
   ok((await session(0, { guest_phone: phone }, () => shop("POST", `/api/owner/bookings/${booking.id}/start`))).result);
-  const [mine] = ok(await ali("GET", "/api/customer/loyalty"));
+  const [mine] = ok(await ali("GET", "/api/customer/loyalty")).points;
   assert.deepEqual([mine.place_name, mine.minutes, mine.gifts], ["loyal", 181, 1]);
 });
 

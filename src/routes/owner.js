@@ -12,6 +12,8 @@ const { sell, takeBack, lowStock } = require("../stock");
 const { waitingAt } = require("./table");
 const { rulesOf, rates, charge } = require("../pricing");
 const loyalty = require("../loyalty");
+const packages = require("../packages");
+const coupons = require("../coupons");
 const { push } = require("../push");
 const { REMIND } = require("../waitlist");
 const { addDebt } = require("../debts");
@@ -188,11 +190,11 @@ const BOOKING_FIELDS = "id,code,room_id,room_name,customer_name,customer_phone,s
 router.get("/owner/board", team, (req, res) => {
   const place = req.session.placeId, now = Date.now();
   ownerSeen(place);
-  const sessions = db.prepare("SELECT s.id,s.room_id,s.booking_id,s.hourly_price,s.mode,s.carried,s.rate_since,s.planned_minutes,s.started_at,s.rules,b.customer_name,b.customer_phone FROM play_sessions s LEFT JOIN bookings b ON b.id=s.booking_id WHERE s.place_id=? AND s.ended_at IS NULL").all(place)
+  const sessions = db.prepare("SELECT s.id,s.room_id,s.booking_id,s.hourly_price,s.mode,s.carried,s.rate_since,s.planned_minutes,s.started_at,s.rules,b.customer_name,b.customer_phone,(SELECT code FROM coupons WHERE id=b.coupon_id) AS coupon FROM play_sessions s LEFT JOIN bookings b ON b.id=s.booking_id WHERE s.place_id=? AND s.ended_at IS NULL").all(place)
     .map(({ rules, ...s }) => ({ ...s, rates: rates(JSON.parse(rules || "[]"), s.hourly_price, sinceOf(s), now + DAY) })), rules = rulesOf(place);
   const shift = openShift(place), staff = Boolean(req.session.staffId);
   res.json({
-    now, shift: shift ? { name: shift.name, opened_at: shift.opened_at } : null, orders: waitingAt(place),
+    now, shift: shift ? { name: shift.name, opened_at: shift.opened_at } : null, orders: waitingAt(place), packages: packages.listOf(place),
     rooms: db.prepare(`SELECT ${ROOM_FIELDS} FROM rooms WHERE place_id=? ORDER BY id`).all(place).map(room => {
       const session = sessions.find(s => s.room_id === room.id);
       const [today] = rates(rules, room.hourly_price, now, now + 1);
@@ -223,12 +225,26 @@ router.post("/rooms/:id/session", team, wrap((req, res) => {
 }));
 
 const liveSession = req => db.prepare("SELECT * FROM play_sessions WHERE id=? AND place_id=? AND ended_at IS NULL").get(req.params.id, req.session.placeId) || fail(404, "الجلسة غير موجودة أو انتهت.");
-router.get("/sessions/:id/bill", team, wrap((req, res) => { const session = liveSession(req); res.json({ ...bill(session), gift_value: giftValue(session) }); }));
+router.get("/sessions/:id/bill", team, wrap((req, res) => res.json(bill(liveSession(req)))));
 /** What a free loyalty hour takes off: an hour at the current price, or all the play time when it is less. 0 where the place gives none. */
 function giftValue(session, now = Date.now()) {
   if (!db.prepare("SELECT loyalty_hours AS n FROM places WHERE id=?").get(session.place_id).n) return 0;
   return Math.min(bill(session, now).time_amount, Math.round(rates(rulesIn(session), session.hourly_price, now, now + 1)[0].price));
 }
+/** The bill once this customer's gift, package and coupon are taken off. A gift and a package don't combine. */
+function quote(session, { guest_phone, gift, package: saleId, coupon }, now = Date.now()) {
+  const due = bill(session, now), phone = loyalty.readPhone(guest_phone), owned = phone ? packages.active(session.place_id, phone, now) : [], sale = saleId ? owned.find(p => p.id === Number(saleId)) || fail(409, "الباقة دي خلصت أو مش على الرقم ده.") : null;
+  if (gift && sale) fail(400, "اختار الساعة الهدية أو الباقة، مش الاتنين.");
+  const covers = p => p.left === null ? due.minutes : Math.min(due.minutes, p.left), worth = p => Math.round(due.time_amount * covers(p) / due.minutes);
+  const taken = { gift: gift ? giftValue(session, now) : 0, package_minutes: sale ? covers(sale) : 0, package_value: sale ? worth(sale) : 0 };
+  const left = due.total - taken.gift - taken.package_value, found = clean(coupon) ? coupons.find(session.place_id, coupon, phone, session.booking_id ?? 0) : null;
+  const coupon_off = found ? coupons.off(found, left) : 0;
+  return { ...due, ...taken, phone, sale, coupon_id: found?.id ?? null, coupon_off, total: left - coupon_off, offers: { loyalty: phone ? loyalty.lookup(session.place_id, phone) : null, gift_value: giftValue(session, now), packages: owned.map(p => ({ ...p, value: worth(p) })) } };
+}
+router.post("/sessions/:id/quote", team, wrap((req, res) => {
+  const session = liveSession(req), { sale: _sale, coupon_id: _coupon, ...answer } = quote(session, req.body);
+  res.json(answer);
+}));
 /** From now on the session is charged as this room and mode; what was played so far keeps its price. */
 function changeRate(session, room, mode, now = Date.now()) {
   const carried = session.carried + charge(rulesIn(session), session.hourly_price, sinceOf(session), now);
@@ -274,28 +290,27 @@ router.delete("/sessions/:id/items/:item", team, wrap((req, res) => {
   res.json({ success: true });
 }));
 router.post("/sessions/:id/end", team, wrap((req, res) => {
-  const session = liveSession(req), now = Date.now(), due = bill(session, now);
-  const gift = req.body.gift ? giftValue(session, now) : 0, phone = loyalty.readPhone(req.body.guest_phone);
-  const total = clean(req.body.total) === "" ? due.total - gift : Number(req.body.total);
+  const session = liveSession(req), now = Date.now(), due = quote(session, req.body, now), { phone } = due;
+  const total = clean(req.body.total) === "" ? due.total : Number(req.body.total);
   if (!(total >= 0 && total <= 1000000)) fail(400, "المبلغ غير صحيح.");
   const debt = req.body.on_debt ? u.readNumber(req.body.debt, "اكتب المبلغ اللي على الحساب.", { min: 0.01 }) : 0;
   const paid = readPaid(req.body);
   if (debt > total) fail(400, "اللي على الحساب أكبر من حساب الجلسة.");
   db.transaction(() => {
     if (debt) addDebt(req.session.placeId, { name: req.body.debt_name, phone: req.body.debt_phone, amount: debt, kind: "session", note: session.room_name });
-    db.prepare("UPDATE play_sessions SET ended_at=?,time_amount=?,items_amount=?,total=?,debt=?,paid_by=?,by_name=?,guest_phone=?,gift=? WHERE id=?").run(now, due.time_amount, due.items_amount, total, debt, paid, nameOf(req), phone, gift, session.id);
+    db.prepare("UPDATE play_sessions SET ended_at=?,time_amount=?,items_amount=?,total=?,debt=?,paid_by=?,by_name=?,guest_phone=?,gift=?,package_sale_id=?,package_minutes=?,package_value=?,coupon_id=?,coupon_off=? WHERE id=?").run(now, due.time_amount, due.items_amount, total, debt, paid, nameOf(req), phone, due.gift, due.sale?.id ?? null, due.package_minutes, due.package_value, due.coupon_id, due.coupon_off, session.id);
     loyalty.record(session, { phone, name: req.body.guest_name, minutes: due.minutes, gift: Boolean(req.body.gift) });
     db.prepare("UPDATE rooms SET status='available' WHERE id=?").run(session.room_id);
     if (session.booking_id) db.prepare("UPDATE bookings SET status='completed' WHERE id=?").run(session.booking_id);
   })();
-  res.json({ ...due, total });
+  res.json({ minutes: due.minutes, time_amount: due.time_amount, items_amount: due.items_amount, total });
 }));
 /** What the customer is sent on WhatsApp. Staff only reach the last day's sessions, not the history. */
 router.get("/sessions/:id/receipt", team, wrap((req, res) => {
-  const s = db.prepare("SELECT s.*,b.customer_name,b.customer_phone FROM play_sessions s LEFT JOIN bookings b ON b.id=s.booking_id WHERE s.id=? AND s.place_id=? AND s.ended_at>?").get(req.params.id, req.session.placeId, req.session.staffId ? Date.now() - DAY : 0) || fail(404, "الجلسة غير موجودة.");
+  const s = db.prepare("SELECT s.*,b.customer_name,b.customer_phone,(SELECT code FROM coupons WHERE id=s.coupon_id) AS coupon,(SELECT name FROM package_sales WHERE id=s.package_sale_id) AS package FROM play_sessions s LEFT JOIN bookings b ON b.id=s.booking_id WHERE s.id=? AND s.place_id=? AND s.ended_at>?").get(req.params.id, req.session.placeId, req.session.staffId ? Date.now() - DAY : 0) || fail(404, "الجلسة غير موجودة.");
   const phone = s.guest_phone || s.customer_phone || "";
   res.json({
-    room_name: s.room_name, started_at: s.started_at, ended_at: s.ended_at, time_amount: s.time_amount, items: itemsOf(s.id), gift: s.gift, total: s.total, debt: s.debt,
+    room_name: s.room_name, started_at: s.started_at, ended_at: s.ended_at, time_amount: s.time_amount, items: itemsOf(s.id), gift: s.gift, package: s.package, package_value: s.package_value, coupon: s.coupon, coupon_off: s.coupon_off, total: s.total, debt: s.debt,
     phone, name: s.customer_name || "", loyalty: phone ? loyalty.lookup(s.place_id, loyalty.localPhone(phone)) : null
   });
 }));

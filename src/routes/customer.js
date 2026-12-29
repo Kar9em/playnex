@@ -4,6 +4,7 @@ const { listedPlace } = require("../places");
 const bookings = require("../bookings");
 const push = require("../push");
 const waitlist = require("../waitlist");
+const packages = require("../packages");
 const { ofCustomer } = require("../loyalty");
 const { sendCode, checkCode } = require("../codes");
 const { tellOwner } = require("../notify");
@@ -55,7 +56,7 @@ router.post("/conversations", wrap((req, res) => {
   res.json(db.prepare("SELECT id FROM conversations WHERE customer_id=? AND place_id=?").get(req.session.customerId, place.id));
 }));
 
-router.get("/loyalty", (req, res) => res.json(ofCustomer(req.session.customerId)));
+router.get("/loyalty", (req, res) => res.json({ points: ofCustomer(req.session.customerId), packages: packages.ofCustomer(req.session.customerId) }));
 router.get("/bookings", (req, res) => res.json(db.prepare(`SELECT b.id,b.code,b.place_id,p.name AS place_name,b.room_name,b.start_at,b.end_at,b.price,b.mode,b.status,
   (b.status='completed' AND NOT EXISTS(SELECT 1 FROM reviews r WHERE r.place_id=b.place_id AND r.customer_id=b.customer_id)) AS can_review
   FROM bookings b JOIN places p ON p.id=b.place_id WHERE b.customer_id=? ORDER BY b.start_at DESC LIMIT 100`).all(req.session.customerId)));
@@ -64,7 +65,7 @@ router.post("/bookings", limit("booking", 30, 3600000), wrap((req, res) => {
   if (!place.booking_enabled) fail(409, "المكان ده مش بيستقبل حجوزات من الموقع دلوقتي.");
   const name = clean(req.body.name).slice(0, 60), phone = normalizePhone(req.body.phone);
   if (name.length < 2 || !validPhone(phone)) fail(400, "اكتب اسمك ورقم تليفون صحيح عشان المكان يقدر يوصلك.");
-  const booking = bookings.create.immediate(place, req.session.customerId, req.body, { name, phone, note: clean(req.body.note).slice(0, 300) });
+  const booking = bookings.create.immediate(place, req.session.customerId, req.body, { name, phone, note: clean(req.body.note).slice(0, 300), code: clean(req.body.coupon) });
   db.prepare("UPDATE customers SET name=?,phone=? WHERE id=?").run(name, phone, req.session.customerId);
   tellOwner(place.id, "طلب حجز جديد على Pausa", `طلب حجز جديد في ${place.name}: ${booking.room_name} باسم ${name}. افتح لوحة التحكم للتأكيد أو الرفض.`);
   res.status(201).json({ code: booking.code, start_at: booking.start_at, price: booking.price });

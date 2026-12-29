@@ -23,8 +23,8 @@ function summarize(shift, until = Date.now()) {
   const entries = kind => one(`SELECT COALESCE(SUM(amount),0) AS n FROM cash_entries WHERE shift_id=@id AND kind='${kind}'`);
   const s = {
     opening: shift.opening, sessions: sessions.count, sessions_cash: sessions.cash, sales_cash: sales.cash, debts_cash: settled("cash"),
-    transfer: sessions.transfer + sales.transfer + settled("transfer"), debt: sessions.debt + sales.debt,
-    discounts: one("SELECT COALESCE(SUM(time_amount+items_amount-total),0) AS n FROM play_sessions WHERE place_id=@place AND ended_at>=@from AND ended_at<=@to"),
+    transfer: one("SELECT COALESCE(SUM(price),0) AS n FROM package_sales WHERE place_id=@place AND paid_by='transfer' AND sold_at>=@from AND sold_at<=@to") + sessions.transfer + sales.transfer + settled("transfer"), debt: sessions.debt + sales.debt,
+    discounts: one("SELECT COALESCE(SUM(time_amount+items_amount-total-gift-package_value-coupon_off),0) AS n FROM play_sessions WHERE place_id=@place AND ended_at>=@from AND ended_at<=@to"),
     income: entries("income"), expenses: entries("expense"), purchases: one("SELECT COALESCE(SUM(total),0) AS n FROM purchases WHERE shift_id=@id"),
     moved: one("SELECT COALESCE(SUM(amount),0) AS n FROM drawer_moves WHERE shift_id=@id")
   };

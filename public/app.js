@@ -14,6 +14,8 @@ const minuteText = m => clock(Date.UTC(2026, 0, 1, 0, m) - 2 * 3600000); // Janu
 const WEEKDAYS = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
 /** One line for each price that follows the clock. */
 const ruleText = r => `${r.days.length === 7 ? "كل يوم" : r.days.map(d => WEEKDAYS[d]).join(" و")} ${r.from_minute === r.to_minute ? "طول اليوم" : `من ${minuteText(r.from_minute)} لـ ${minuteText(r.to_minute)}`}: ${r.percent < 0 ? `أرخص ${-r.percent}%` : `أعلى ${r.percent}%`}`;
+const packageText = p => [p.hours ? `${hoursLabel(p.hours * 60)} لعب` : "لعب مفتوح", p.days && `صالحة ${p.days === 30 ? "شهر" : `${p.days} يوم`}`].filter(Boolean).join("، ");
+const leftText = p => [p.left === null ? "لعب مفتوح" : p.left ? `فاضل ${hoursLabel(p.left)}` : "خلصت", p.expires_at && p.left !== 0 && `لحد ${cairo({ day: "numeric", month: "long" }).format(p.expires_at)}`].filter(Boolean).join("، ");
 const loyaltyRule = hours => `كل ${hoursLabel(hours * 60)} لعب، ساعة هدية`;
 function hoursText(p) {
   if (p.open_minute === null) return p.opening_hours || "";
@@ -191,6 +193,7 @@ function placeHtml(p, menu, events, liked) {
           <div class="lines">${info.map(([k, v]) => `<div><p class="muted small">${k}</p><p>${v}</p></div>`).join("")}</div>
           ${role === "owner" ? "" : `<button class="btn ghost" id="message">ابعت رسالة للمكان</button>`}</section>
         ${here.length ? `<section class="panel stack" id="events"><h2>البطولات الجاية</h2><div class="lines">${here.map(t => tournamentHtml(t)).join("")}</div></section>` : ""}
+        ${p.packages.length ? `<section class="panel stack"><h2>باقات واشتراكات</h2><div class="lines">${p.packages.map(k => `<div class="row between"><div><strong>${esc(k.name)}</strong><p class="muted small">${packageText(k)}</p></div><strong class="num">${money(k.price)}</strong></div>`).join("")}</div><p class="muted small">الشرا من المكان برقم تليفونك.</p></section>` : ""}
         ${menu.length ? `<section class="panel stack"><h2>المنيو</h2><div class="lines">${menu.map(m => `<div class="row between"><span>${esc(m.name)}</span><span class="num">${money(m.price)}</span></div>`).join("")}</div></section>` : ""}
         <section class="panel stack"><div class="row between"><h2>التقييمات</h2>${role === "owner" ? "" : `<button class="btn ghost slim" id="rate">قيّم المكان</button>`}</div><div class="lines">${p.reviews.map(r => `<div><p><strong>${esc(r.author)}</strong> <span class="num">★ ${r.rating}</span> ${r.visited ? `<span class="verified">✓ زيارة مؤكدة</span> ` : ""}<span class="muted small">${cairo({ day: "numeric", month: "long", year: "numeric" }).format(r.created_at)}</span></p>${r.comment ? `<p>${esc(r.comment)}</p>` : ""}</div>`).join("") || `<p class="muted">لسه مفيش تقييمات. كن أول واحد.</p>`}</div></section>
       </div>
@@ -249,7 +252,7 @@ async function bookingPanel(box, p) {
       const { customer } = await api("GET", "/api/customer/me");
       openForm({
         title: "تأكيد بيانات الحجز", text: `${p.rooms.find(r => r.id === pick.room).name}، ${dayAndTime(pick.start)}`, submit: "ابعت طلب الحجز",
-        fields: [...contactFields(customer), { name: "note", label: "ملاحظة للمكان (اختياري)", type: "textarea", required: false, wide: true, attrs: { maxlength: 300 } }],
+        fields: [...contactFields(customer), ...(p.coupons ? [{ name: "coupon", label: "كود خصم (اختياري)", required: false, attrs: { dir: "ltr", maxlength: 20, autocapitalize: "characters", autocomplete: "off" } }] : []), { name: "note", label: "ملاحظة للمكان (اختياري)", type: "textarea", required: false, wide: true, attrs: { maxlength: 300 } }],
         onSubmit: async values => {
           try { await api("POST", "/api/customer/bookings", { placeId: p.id, ...pick, ...values }); }
           catch (error) { if (error.status === 409) draw().catch(() => {}); throw error; }
@@ -384,8 +387,8 @@ async function accountPage(view) {
   view.innerHTML = `<div class="split"><section class="panel stack"><div><h1>حجوزاتي</h1><p class="muted small">داخل بـ <bdi>${esc(customer.contact)}</bdi></p></div><div class="lines" id="bookings"></div></section><div class="stack"><section class="panel stack" id="alerts"></section><section class="panel stack" id="waiting" hidden></section><section class="panel stack" id="loyalty" hidden></section><section class="panel stack"><h2>رسايلي</h2><div id="chats"></div></section></div></div>`;
   let last = "";
   async function refresh() {
-    const [bookings, chats, loyalty, waiting] = await Promise.all([api("GET", "/api/customer/bookings"), api("GET", "/api/customer/conversations"), api("GET", "/api/customer/loyalty"), api("GET", "/api/customer/waitlist")]);
-    const now = JSON.stringify([bookings, chats, loyalty, waiting]);
+    const [bookings, chats, { points: loyalty, packages }, waiting] = await Promise.all([api("GET", "/api/customer/bookings"), api("GET", "/api/customer/conversations"), api("GET", "/api/customer/loyalty"), api("GET", "/api/customer/waitlist")]);
+    const now = JSON.stringify([bookings, chats, loyalty, packages, waiting]);
     if (now === last || !$("#bookings")) return;
     last = now;
     morph($("#bookings"), bookings.map(b => {
@@ -397,9 +400,9 @@ async function accountPage(view) {
     }).join("") || `<p class="muted">لسه ما حجزتش. <a href="/" data-go>شوف الأماكن</a></p>`);
     $("#waiting").hidden = !waiting.length;
     morph($("#waiting"), `<h2>قايمة الانتظار</h2><div class="lines">${waiting.map(w => `<div class="row between" data-id="${w.id}"><div><a href="/place/${w.place_id}" data-go><strong>${esc(w.place_name)}</strong></a><p class="small">${esc(w.room_name)}، ${dayAndTime(w.start_at)}</p>${w.notified_at ? `<p class="small available">فضي، وبلغناك. احجزه لو لسه متاح.</p>` : ""}</div><button class="btn ghost slim" data-unwait="${w.id}">شيل</button></div>`).join("")}</div>`);
-    $("#loyalty").hidden = !loyalty.length;
-    morph($("#loyalty"), `<h2>ساعات الولاء</h2><div class="lines">${loyalty.map(l => `<div><div class="row between"><a href="/place/${l.place_id}" data-go><strong>${esc(l.place_name)}</strong></a>${l.gifts ? `<span class="badge confirmed">ليك ${hoursLabel(l.gifts * 60)} هدية</span>` : ""}</div>
-      <p class="muted small">رصيدك ${hoursLabel(l.minutes)}، و${loyaltyRule(l.hours)}.</p></div>`).join("")}</div>`);
+    $("#loyalty").hidden = !loyalty.length && !packages.length;
+    morph($("#loyalty"), `<h2>رصيدي في الأماكن</h2><div class="lines">${packages.map(k => `<div><a href="/place/${k.place_id}" data-go><strong>${esc(k.place_name)}</strong></a><p class="muted small">${esc(k.name)}: ${leftText(k)}.</p></div>`).join("")}${loyalty.map(l => `<div><div class="row between"><a href="/place/${l.place_id}" data-go><strong>${esc(l.place_name)}</strong></a>${l.gifts ? `<span class="badge confirmed">ليك ${hoursLabel(l.gifts * 60)} هدية</span>` : ""}</div>
+      <p class="muted small">نقط الولاء: ${hoursLabel(l.minutes)}، و${loyaltyRule(l.hours)}.</p></div>`).join("")}</div>`);
     morph($("#chats"), threads(chats.map(c => ({ ...c, title: c.place_name })), "لسه مفيش رسايل."));
   }
   alerts.panel($("#alerts")).catch(() => {});

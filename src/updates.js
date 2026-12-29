@@ -2,6 +2,12 @@
 // Every version in package.json needs an entry here. A version with no items reaches open pages without a message.
 // for: "all", "owner" (people running a place), "staff" (who work for them) or "customer" (also visitors who have not signed in).
 const RELEASES = [
+  { version: "2.16.0", items: [
+    { for: "owner", text: "باقات واشتراكات: بيع ساعات مقدّم أو اشتراك شهري برقم العميل، والجلسات تتخصم منها لوحدها." },
+    { for: "owner", text: "كوبونات خصم: اعمل كود بنسبة أو مبلغ، وحدد آخر يوم وعدد المرات." },
+    { for: "staff", text: "تقدر تبيع باقة من «النهارده»، وتخصم من باقة العميل وانت بتنهي الجلسة." },
+    { for: "customer", text: "معاك كود خصم؟ اكتبه وانت بتحجز. وباقات الأماكن بقت ظاهرة على صفحاتها." }
+  ] },
   { version: "2.15.0", items: [
     { for: "customer", text: "إشعارات على موبايلك: لما المكان يوافق على حجزك، وقبل ميعادك بساعة. شغّلها من «حجوزاتي»." },
     { for: "customer", text: "رتّب الأماكن بـ«الأقرب ليا»، واحفظ اللي بتحبها في المفضلة." },

@@ -1,5 +1,6 @@
 const db = require("./db");
 const { rulesOf } = require("./pricing");
+const { listOf: packagesOf } = require("./packages");
 const { currentBusinessDate, businessDate } = require("./time");
 
 const GOVERNORATES = ["القاهرة", "الجيزة", "القليوبية", "الإسكندرية", "البحيرة", "مطروح", "كفر الشيخ", "الدقهلية", "الغربية", "المنوفية", "الشرقية", "دمياط", "بورسعيد", "الإسماعيلية", "السويس", "شمال سيناء", "جنوب سيناء", "الفيوم", "بني سويف", "المنيا", "أسيوط", "سوهاج", "قنا", "الأقصر", "أسوان", "البحر الأحمر", "الوادي الجديد"];
@@ -55,7 +56,7 @@ function placeDetails(id) {
   const place = listedPlace(id);
   if (!place) return null;
   return {
-    ...presentToVisitors(place), rooms: roomsOf(place.id).map(withoutStatus), price_rules: rulesOf(place.id), photos: photosOf(place.id),
+    ...presentToVisitors(place), rooms: roomsOf(place.id).map(withoutStatus), price_rules: rulesOf(place.id), packages: packagesOf(place.id), coupons: Boolean(db.prepare("SELECT 1 FROM coupons WHERE place_id=?").get(place.id)), photos: photosOf(place.id),
     reviews: db.prepare(`SELECT r.author,r.rating,r.comment,r.created_at,${VISITED} FROM reviews r WHERE r.place_id=? ORDER BY r.id DESC LIMIT 50`).all(place.id)
   };
 }

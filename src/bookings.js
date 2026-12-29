@@ -2,6 +2,8 @@ const crypto = require("crypto");
 const db = require("./db");
 const { MINUTE, addDays, cairoDate, cairoToEpoch, isDate, openWindow, currentBusinessDate } = require("./time");
 const { rulesOf, charge } = require("./pricing");
+const coupons = require("./coupons");
+const { localPhone } = require("./loyalty");
 const { fail } = require("./util");
 
 const STEP = 30;
@@ -48,7 +50,7 @@ function readRequest(place, input) {
   return { hours, room, date: input.date, mode: input.mode === "multi" && room.multi_price !== null ? "multi" : "single" };
 }
 
-const create = db.transaction((place, customerId, input, { name, phone, note }) => {
+const create = db.transaction((place, customerId, input, { name, phone, note, code: coupon }) => {
   const { hours, room, date, mode } = readRequest(place, input);
   const now = Date.now(), start = Number(input.start);
   const slot = slots(place, room, date, hours, now).find(s => s.start === start);
@@ -56,9 +58,10 @@ const create = db.transaction((place, customerId, input, { name, phone, note }) 
   if (!slot.free) fail(409, "الميعاد ده اتحجز. اختار ميعاد تاني.");
   const upcoming = db.prepare(`SELECT COUNT(*) AS n FROM bookings WHERE customer_id=@customerId AND end_at>@now AND ${HOLDING}`).get({ customerId, now }).n;
   if (upcoming >= MAX_UPCOMING) fail(409, `عندك ${MAX_UPCOMING} حجوزات جاية. الغي واحد منهم أو استنى لما يخلص.`);
+  const full = mode === "multi" ? slot.multi : slot.price, used = coupon ? coupons.find(place.id, coupon, localPhone(phone)) : null;
   const code = crypto.randomBytes(4).toString("hex").toUpperCase();
-  const id = db.prepare(`INSERT INTO bookings(code,place_id,room_id,room_name,customer_id,customer_name,customer_phone,start_at,end_at,price,mode,note,created_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, place.id, room.id, room.name, customerId, name, phone, start, start + hours * 60 * MINUTE, mode === "multi" ? slot.multi : slot.price, mode, note, now).lastInsertRowid;
+  const id = db.prepare(`INSERT INTO bookings(code,place_id,room_id,room_name,customer_id,customer_name,customer_phone,start_at,end_at,price,mode,note,created_at,coupon_id,coupon_phone)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, place.id, room.id, room.name, customerId, name, phone, start, start + hours * 60 * MINUTE, used ? full - coupons.off(used, full) : full, mode, note, now, used?.id ?? null, used ? localPhone(phone) : "").lastInsertRowid;
   return db.prepare("SELECT * FROM bookings WHERE id=?").get(id);
 });
 

@@ -28,10 +28,11 @@ router.post("/owner/entries", team, wrap((req, res) => {
   db.prepare("INSERT INTO cash_entries(place_id,kind,category,amount,note,on_date,shift_id) VALUES(?,?,?,?,?,?,?)").run(placeId, kind, category, amount, clean(req.body.note).slice(0, 120), readDate(staffId ? "" : req.body.date), staffId ? openShift(placeId).id : drawerShift(req));
   res.status(201).json({ success: true });
 }));
-router.delete("/owner/entries/:id", owner, (req, res) => {
+router.delete("/owner/entries/:id", owner, wrap((req, res) => {
+  if (db.prepare("SELECT 1 FROM package_sales WHERE entry_id=? AND place_id=?").get(req.params.id, req.session.placeId)) fail(409, "ده تمن باقة. احذف الباقة نفسها من «الأسعار والولاء».");
   db.prepare("DELETE FROM cash_entries WHERE id=? AND place_id=?").run(req.params.id, req.session.placeId);
   res.json({ success: true });
-});
+}));
 
 router.get("/owner/sales", owner, (req, res) => res.json(db.prepare("SELECT id,name,price,qty,sold_at,by_name FROM counter_sales WHERE place_id=? ORDER BY id DESC LIMIT 50").all(req.session.placeId)));
 router.post("/owner/sales", team, wrap((req, res) => {
@@ -60,7 +61,7 @@ function readReport(req) {
 router.get("/owner/reports", owner, wrap((req, res) => res.json(readReport(req))));
 
 const SHEETS = {
-  summary: r => [["البند", "المبلغ"], ["إيراد اللعب", r.total.play], ["مبيعات البوفيه", r.total.buffet], ["إيرادات أخرى", r.total.other], ["خصومات وفروق", -r.total.discounts], ["إجمالي الإيراد", r.total.revenue],
+  summary: r => [["البند", "المبلغ"], ["إيراد اللعب", r.total.play], ["مبيعات البوفيه", r.total.buffet], ["إيرادات أخرى", r.total.other], ["خصومات وفروق", -r.total.discounts], ["وقت مدفوع بباقة أو هدية", -r.total.prepaid], ["إجمالي الإيراد", r.total.revenue],
     ["تكلفة البوفيه", r.total.buffet_cost], ["خامات مستخدمة", r.total.materials], ["هالك", r.total.waste], ["عجز الجرد", r.total.shortage], ["المصروفات", r.total.expenses], ["صافي الربح", r.total.profit], ["المشتريات", r.total.purchases], ["بيع على الحساب (شكك)", r.total.debt_added], ["اتسدد من الشكك", r.total.debt_paid], ["صافي الفلوس", r.total.cash],
     [], ["اليوم", "اللعب", "البوفيه", "إيرادات أخرى", "خصومات وفروق", "الإيراد", "المصروفات", "المشتريات"], ...r.days.map(d => [d.date, d.play, d.buffet, d.other, -d.discounts, d.revenue, d.expenses, d.purchases])],
   play: r => [["الروم", "الجلسات", "الساعات", "الإيراد"], ...r.rooms.map(x => [x.name, x.count, x.hours, x.amount])],

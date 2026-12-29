@@ -10,7 +10,7 @@ async function dashboardPage(view) {
   view.innerHTML = `<div class="stack"><div class="row between"><div class="who" id="who"></div><span id="verification"></span></div><div class="tabs" role="tablist" id="tabs"></div><div id="tab" class="stack"></div></div>`;
   const tab = $("#tab"), pending = () => board.bookings.filter(b => b.status === "pending" && b.start_at > board.now);
   const now = () => Date.now() + clockGap;
-  const page = { paint, now, staff, current: () => dashboardTab, shift: () => board.shift, menu: () => menu, refreshMenu: async () => { menu = await api("GET", "/api/owner/menu"); }, reload: () => reload(), redraw: () => draw[dashboardTab]() };
+  const page = { paint, now, staff, current: () => dashboardTab, shift: () => board.shift, menu: () => menu, packages: () => board.packages, refreshMenu: async () => { menu = await api("GET", "/api/owner/menu"); }, reload: () => reload(), redraw: () => draw[dashboardTab]() };
   const accounts = accountPages(page), team = teamPages(page, accounts), perks = perkPages(page), qr = qrPages(page, () => place);
 
   // The first drawing of a tab fills it, and later ones change only what is new in it.
@@ -98,7 +98,7 @@ async function dashboardPage(view) {
     paint(`${staff || place.verification === "approved" ? "" : `<section class="panel stack"><h2>عشان مكانك يظهر للعملاء</h2><ul class="steps">${steps.map(([done, label]) => `<li class="${done ? "done" : ""}">${label}</li>`).join("")}</ul></section>`}
       ${staff ? "" : `<div class="totals"><div><p class="muted small">إيراد النهارده</p><p class="price num">${money(board.today.total)}</p></div><div><p class="muted small">جلسات النهارده</p><p class="price num">${board.today.count}</p></div><div><p class="muted small">منها طلبات</p><p class="price num">${money(board.today.items)}</p></div><div><p class="muted small">آخر 7 أيام</p><p class="price num">${money(board.week.total)}</p></div></div>`}
       ${board.orders.length ? `<section class="panel stack" id="orders"><h2>طلبات من الترابيزات</h2><div class="lines">${board.orders.map(orderCard).join("")}</div></section>` : ""}
-      <div class="row"><button class="btn ghost slim" data-counter>+ بيع من غير جلسة</button>${board.shift ? `<span class="muted small">الوردية مفتوحة باسم ${esc(board.shift.name)} من ${clock(board.shift.opened_at)}</span>` : `<button class="btn ${staff ? "" : "ghost"} slim" data-open-shift>افتح وردية</button>`}</div><div class="board">${board.rooms.map(roomCard).join("")}</div>${board.rooms.length ? `<p class="muted small">يوم الحساب بيبدأ 6 الصبح، عشان سهرة الليل تفضل في نفس اليوم. <button class="link" data-sound>${sound ? "اقفل صوت التنبيهات" : "شغّل صوت التنبيهات"}</button></p>` : `<div class="empty">ضيف أول روم من «بيانات المكان».</div>`}`);
+      <div class="row"><button class="btn ghost slim" data-counter>+ بيع من غير جلسة</button>${board.packages.length ? `<button class="btn ghost slim" data-sell-package>+ بيع باقة</button>` : ""}${board.shift ? `<span class="muted small">الوردية مفتوحة باسم ${esc(board.shift.name)} من ${clock(board.shift.opened_at)}</span>` : `<button class="btn ${staff ? "" : "ghost"} slim" data-open-shift>افتح وردية</button>`}</div><div class="board">${board.rooms.map(roomCard).join("")}</div>${board.rooms.length ? `<p class="muted small">يوم الحساب بيبدأ 6 الصبح، عشان سهرة الليل تفضل في نفس اليوم. <button class="link" data-sound>${sound ? "اقفل صوت التنبيهات" : "شغّل صوت التنبيهات"}</button></p>` : `<div class="empty">ضيف أول روم من «بيانات المكان».</div>`}`);
     tick();
   }
 
@@ -303,9 +303,9 @@ async function dashboardPage(view) {
       openForm({
         title: `حساب ${room.name}`, submit: "إنهاء الجلسة", draft: false,
         html: `<div class="lines"><div class="row between"><span>وقت اللعب، ${bill.minutes} دقيقة</span><span class="num">${money(bill.time_amount)}</span></div><div class="row between"><span>الطلبات</span><span class="num">${money(bill.items_amount)}</span></div></div>`,
-        fields: [{ name: "total", label: "حساب الجلسة (عدّله لو فيه خصم)", type: "number", wide: true, value: bill.total, attrs: { min: 0, step: "any" } }, paidField, ...perks.guestFields(session, bill), ...accounts.debtFields(true)],
-        after: dialog => { perks.guestSetup(dialog, bill); accounts.debtSetup(dialog); },
-        onSubmit: async values => { await api("POST", `/api/sessions/${session.id}/end`, values); await reload(); if (values.guest_phone) await perks.receipt(session.id, place.name); toast(`${room.name} بقت فاضية.${values.on_debt ? " والحساب اتكتب في «الشكك»." : ""}`); }
+        fields: [{ name: "total", label: "حساب الجلسة (عدّله لو فيه خصم)", type: "number", wide: true, value: bill.total, attrs: { min: 0, step: "any" } }, paidField, ...perks.guestFields(session), ...accounts.debtFields(true)],
+        after: dialog => { perks.guestSetup(dialog, session, bill); accounts.debtSetup(dialog); },
+        onSubmit: async values => { await api("POST", `/api/sessions/${session.id}/end`, perks.guestValues(values)); await reload(); if (values.guest_phone) await perks.receipt(session.id, place.name); toast(`${room.name} بقت فاضية.${values.on_debt ? " والحساب اتكتب في «الشكك»." : ""}`); }
       });
     });
     const edited = place.rooms.find(r => r.id === Number(hit("[data-edit]")?.dataset.edit));

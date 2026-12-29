@@ -58,4 +58,18 @@ async function customer(contact) {
   return call;
 }
 
-module.exports = { dir, db, time, slots, PNG, googleKey, realFetch, client, form, ok, customer, base: () => base, setGemini: reply => { gemini = reply; } };
+let phones = 1000;
+/** A registered place, approved and open all day. The call it returns also has .id. */
+async function place(username, extra = {}) {
+  const call = client(), phone = `0120000${++phones}`;
+  const { id } = ok(await call("POST", "/api/owner/register", { name: username, type: "playstation", username, email: `${username}@example.com`, phone, password: "password-1" }), 201);
+  ok(await call("PUT", "/api/place", { name: username, phone, open_time: "00:00", close_time: "00:00", closed_days: [], booking_enabled: true, ...extra }));
+  db.prepare("INSERT INTO business_applications(place_id,business_email,phone,address,status) VALUES(?,'','','','approved')").run(id);
+  return Object.assign(call, { id });
+}
+const near = (n, want, by = 2) => assert.ok(Math.abs(n - want) <= by, `${n} is not about ${want}`);
+const HOUR = 3600000;
+const running = async (call, roomId) => ok(await call("GET", "/api/owner/board")).rooms.find(r => r.id === roomId).session;
+const wind = (id, ms) => db.prepare("UPDATE play_sessions SET started_at=started_at-@ms,rate_since=rate_since-@ms WHERE id=@id").run({ ms, id });
+
+module.exports = { place, near, running, wind, HOUR, dir, db, time, slots, PNG, googleKey, realFetch, client, form, ok, customer, base: () => base, setGemini: reply => { gemini = reply; } };

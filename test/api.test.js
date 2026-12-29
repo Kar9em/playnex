@@ -78,7 +78,7 @@ test("booking: slots, conflicts, limits, session, bill and review", async () => 
   const { session } = ok(await owner("GET", "/api/owner/board")).rooms[0];
   ok(await owner("POST", `/api/sessions/${session.id}/items`, { name: "شاي", price: 10, qty: 2 }), 201);
   db.prepare("UPDATE play_sessions SET started_at=? WHERE id=?").run(Date.now() - 90 * 60000 + 5000, session.id);
-  assert.deepEqual(ok(await owner("GET", `/api/sessions/${session.id}/bill`)), { minutes: 90, time_amount: 60, items_amount: 20, total: 80, gift_value: 0 });
+  assert.deepEqual(ok(await owner("GET", `/api/sessions/${session.id}/bill`)), { minutes: 90, time_amount: 60, items_amount: 20, total: 80 });
   assert.equal(ok(await owner("POST", `/api/sessions/${session.id}/end`, { total: 75 })).total, 75);
   assert.equal(ok(await owner("GET", "/api/owner/board")).today.total, 75);
 

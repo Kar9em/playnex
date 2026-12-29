@@ -116,6 +116,7 @@ table { width: 100%; border-collapse: collapse; font-size: 15px; }
 th { color: var(--muted); font-size: 13px; font-weight: 600; text-align: start; }
 th, td { padding: 8px 6px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 td:first-child { white-space: normal; overflow-wrap: anywhere; min-width: 90px; }
+td .ltr { white-space: nowrap; }
 .end { text-align: end; }
 
 /* Ordering from a table */

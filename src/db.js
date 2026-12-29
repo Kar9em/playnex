@@ -203,6 +203,22 @@ CREATE TABLE IF NOT EXISTS waitlist (
  FOREIGN KEY(place_id) REFERENCES places(id) ON DELETE CASCADE,
  FOREIGN KEY(room_id) REFERENCES rooms(id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS packages (
+ id INTEGER PRIMARY KEY, place_id INTEGER NOT NULL, name TEXT NOT NULL, price REAL NOT NULL, hours REAL, days INTEGER,
+ FOREIGN KEY(place_id) REFERENCES places(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS package_sales (
+ id INTEGER PRIMARY KEY, place_id INTEGER NOT NULL, name TEXT NOT NULL, phone TEXT NOT NULL, guest_name TEXT NOT NULL DEFAULT '', minutes INTEGER, price REAL NOT NULL,
+ paid_by TEXT NOT NULL, by_name TEXT NOT NULL DEFAULT '', entry_id INTEGER, sold_at INTEGER NOT NULL, expires_at INTEGER,
+ FOREIGN KEY(place_id) REFERENCES places(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_package_sales ON package_sales(place_id,phone);
+CREATE TABLE IF NOT EXISTS coupons (
+ id INTEGER PRIMARY KEY, place_id INTEGER NOT NULL, code TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('percent','amount')), value REAL NOT NULL,
+ until TEXT NOT NULL DEFAULT '', max_uses INTEGER, once INTEGER NOT NULL DEFAULT 0,
+ UNIQUE(place_id,code),
+ FOREIGN KEY(place_id) REFERENCES places(id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS stock_counts (
  id INTEGER PRIMARY KEY, place_id INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL,
  FOREIGN KEY(place_id) REFERENCES places(id) ON DELETE CASCADE
@@ -254,6 +270,14 @@ for (const table of ["cash_entries", "purchases"]) ensureColumn(table, "shift_id
 ensureColumn("play_sessions", "rules", "TEXT"); // the price rules as they were at the start, so editing them never changes a running bill
 ensureColumn("play_sessions", "guest_phone", "TEXT NOT NULL DEFAULT ''");
 ensureColumn("play_sessions", "gift", "REAL NOT NULL DEFAULT 0"); // what a free loyalty hour took off
+// How much of the play time a package covered, and what a coupon took off.
+ensureColumn("play_sessions", "package_sale_id", "INTEGER REFERENCES package_sales(id) ON DELETE SET NULL");
+ensureColumn("play_sessions", "package_minutes", "INTEGER NOT NULL DEFAULT 0");
+ensureColumn("play_sessions", "package_value", "REAL NOT NULL DEFAULT 0");
+ensureColumn("play_sessions", "coupon_id", "INTEGER REFERENCES coupons(id) ON DELETE SET NULL");
+ensureColumn("play_sessions", "coupon_off", "REAL NOT NULL DEFAULT 0");
+ensureColumn("bookings", "coupon_id", "INTEGER REFERENCES coupons(id) ON DELETE SET NULL");
+ensureColumn("bookings", "coupon_phone", "TEXT NOT NULL DEFAULT ''");
 ensureColumn("places", "loyalty_hours", "INTEGER NOT NULL DEFAULT 0"); // 0: no loyalty hours
 ensureColumn("customers", "name", "TEXT DEFAULT ''");
 ensureColumn("customers", "phone", "TEXT DEFAULT ''");

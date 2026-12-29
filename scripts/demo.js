@@ -53,6 +53,9 @@ for (const [kind, category, amount, note, days] of [["expense", "إيجار", 30
 for (const [id, name, qty, total, days] of [[3, "بيبسي", 48, 576, 9], [4, "شيبسي", 24, 216, 4], [6, "سكر", 5, 160, 4]]) db.prepare("INSERT INTO purchases(place_id,item_id,item_name,supplier,qty,total,on_date) VALUES(1,?,?,'مورّد تجريبي',?,?,?)").run(id, name, qty, total, addDays(today, -days));
 db.prepare("INSERT INTO tournaments(place_id,title,game,starts_at,fee,prize,max_players) VALUES(1,'بطولة تجريبية','لعبة كورة',?,50,'جايزة تجريبية',16)").run(nextHour + 72 * HOUR);
 db.prepare("INSERT INTO staff(place_id,name,username,password_hash,created_at) VALUES(1,'موظف تجريبي','staff',?,?)").run(password, now);
+db.prepare("INSERT INTO packages(place_id,name,price,hours,days) VALUES(1,'باقة 5 ساعات',250,5,60),(1,'اشتراك شهري',900,NULL,30)").run();
+db.prepare("INSERT INTO package_sales(place_id,name,phone,guest_name,minutes,price,paid_by,entry_id,sold_at,expires_at) VALUES(1,'باقة 5 ساعات','01000000000','عميل تجريبي',300,250,'cash',?,?,?)").run(entry.run("income", "كروت وعضويات", 250, "باقة 5 ساعات", today).lastInsertRowid, now, now + 60 * 24 * HOUR);
+db.prepare("INSERT INTO coupons(place_id,code,kind,value,once) VALUES(1,'DEMO20','percent',20,1)").run();
 
 console.log("Demo data only. Password for every account: demo-1234\n  owner: demo   staff: staff   admin: admin@demo.test   customer: customer@demo.test (the code shows on screen)");
 require("../server");
