@@ -56,6 +56,9 @@ db.prepare("INSERT INTO staff(place_id,name,username,password_hash,created_at) V
 db.prepare("INSERT INTO packages(place_id,name,price,hours,days) VALUES(1,'باقة 5 ساعات',250,5,60),(1,'اشتراك شهري',900,NULL,30)").run();
 db.prepare("INSERT INTO package_sales(place_id,name,phone,guest_name,minutes,price,paid_by,entry_id,sold_at,expires_at) VALUES(1,'باقة 5 ساعات','01000000000','عميل تجريبي',300,250,'cash',?,?,?)").run(entry.run("income", "كروت وعضويات", 250, "باقة 5 ساعات", today).lastInsertRowid, now, now + 60 * 24 * HOUR);
 db.prepare("INSERT INTO coupons(place_id,code,kind,value,once) VALUES(1,'DEMO20','percent',20,1)").run();
+db.prepare("INSERT INTO faults(place_id,room_id,room_name,title,out,by_name,opened_at) VALUES(1,?,'الصالة','الدراع التاني مش بيشحن',1,'موظف تجريبي',?)").run(roomIds[3], now - 5 * HOUR);
+db.prepare("INSERT INTO upkeep(place_id,room_id,name,every_days,next_on) VALUES(1,?,'تنضيف من التراب',90,?)").run(roomIds[0], today);
+db.prepare("INSERT INTO complaints(place_id,customer_id,name,about,body,created_at) VALUES(1,?,'عميل تجريبي','النضافة','شكوى تجريبية: الدراعات محتاجة تنضيف.',?)").run(customer, now - 2 * HOUR);
 
 console.log("Demo data only. Password for every account: demo-1234\n  owner: demo   staff: staff   admin: admin@demo.test   customer: customer@demo.test (the code shows on screen)");
 require("../server");

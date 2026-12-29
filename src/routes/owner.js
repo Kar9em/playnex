@@ -13,6 +13,7 @@ const { waitingAt } = require("./table");
 const { rulesOf, rates, charge } = require("../pricing");
 const loyalty = require("../loyalty");
 const packages = require("../packages");
+const care = require("../care");
 const coupons = require("../coupons");
 const { push } = require("../push");
 const { REMIND } = require("../waitlist");
@@ -192,16 +193,16 @@ router.get("/owner/board", team, (req, res) => {
   ownerSeen(place);
   const sessions = db.prepare("SELECT s.id,s.room_id,s.booking_id,s.hourly_price,s.mode,s.carried,s.rate_since,s.planned_minutes,s.started_at,s.rules,b.customer_name,b.customer_phone,(SELECT code FROM coupons WHERE id=b.coupon_id) AS coupon FROM play_sessions s LEFT JOIN bookings b ON b.id=s.booking_id WHERE s.place_id=? AND s.ended_at IS NULL").all(place)
     .map(({ rules, ...s }) => ({ ...s, rates: rates(JSON.parse(rules || "[]"), s.hourly_price, sinceOf(s), now + DAY) })), rules = rulesOf(place);
-  const shift = openShift(place), staff = Boolean(req.session.staffId);
+  const out = care.outOf(place), shift = openShift(place), staff = Boolean(req.session.staffId);
   res.json({
-    now, shift: shift ? { name: shift.name, opened_at: shift.opened_at } : null, orders: waitingAt(place), packages: packages.listOf(place),
+    now, shift: shift ? { name: shift.name, opened_at: shift.opened_at } : null, orders: waitingAt(place), packages: packages.listOf(place), care: care.waiting(place),
     rooms: db.prepare(`SELECT ${ROOM_FIELDS} FROM rooms WHERE place_id=? ORDER BY id`).all(place).map(room => {
       const session = sessions.find(s => s.room_id === room.id);
       const [today] = rates(rules, room.hourly_price, now, now + 1);
-      return { ...room, now: today.name ? { name: today.name, single: today.price, multi: room.multi_price === null ? null : rates(rules, room.multi_price, now, now + 1)[0].price } : null, session: session ? { ...session, items: itemsOf(session.id) } : null };
+      return { ...room, out: out.get(room.id) || null, now: today.name ? { name: today.name, single: today.price, multi: room.multi_price === null ? null : rates(rules, room.multi_price, now, now + 1)[0].price } : null, session: session ? { ...session, items: itemsOf(session.id) } : null };
     }),
     bookings: db.prepare(`SELECT ${BOOKING_FIELDS} FROM bookings WHERE place_id=? AND status IN ('pending','confirmed') AND end_at>? ORDER BY start_at LIMIT 200`).all(place, now - DAY),
-    ...(staff ? {} : { today: incomeSince(place, now, 1), week: incomeSince(place, now, 7) }), low_stock: lowStock(place),
+    ...(staff ? {} : { complaints: db.prepare("SELECT COUNT(*) AS n FROM complaints WHERE place_id=? AND status='new'").get(place).n, today: incomeSince(place, now, 1), week: incomeSince(place, now, 7) }), low_stock: lowStock(place),
     unread: db.prepare("SELECT COUNT(*) AS n FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE c.place_id=? AND m.sender_type='customer' AND m.read_at IS NULL").get(place).n
   });
 });
@@ -213,6 +214,7 @@ router.get("/owner/history", owner, (req, res) => res.json({
 const modeIn = (room, mode) => mode === "multi" && room.multi_price !== null ? "multi" : "single";
 const start = db.transaction((placeId, room, booking, planned, mode) => {
   if (openSession(room.id)) fail(409, "الروم فيها جلسة شغالة بالفعل.");
+  if (care.isOut(room.id)) fail(409, "الروم خارج الخدمة. رجّعها من «الصيانة» الأول.");
   db.prepare("INSERT INTO play_sessions(place_id,room_id,room_name,booking_id,hourly_price,mode,planned_minutes,started_at,rules) VALUES(?,?,?,?,?,?,?,?,?)")
     .run(placeId, room.id, room.name, booking?.id ?? null, rateOf(room, mode), modeIn(room, mode), planned, Date.now(), JSON.stringify(rulesOf(placeId)));
   db.prepare("UPDATE rooms SET status='occupied' WHERE id=?").run(room.id);
@@ -259,7 +261,7 @@ router.post("/sessions/:id/mode", team, wrap((req, res) => {
 router.post("/sessions/:id/move", team, wrap((req, res) => {
   db.transaction(() => {
     const session = liveSession(req), room = db.prepare("SELECT * FROM rooms WHERE id=? AND place_id=?").get(Number(req.body.room_id), req.session.placeId) || fail(404, "الروم غير موجودة");
-    if (room.id === session.room_id || room.status !== "available" || openSession(room.id)) fail(409, "الروم دي مش فاضية. اختار روم تانية.");
+    if (room.id === session.room_id || room.status !== "available" || openSession(room.id) || care.isOut(room.id)) fail(409, "الروم دي مش فاضية. اختار روم تانية.");
     changeRate(session, room, session.mode);
     db.prepare("UPDATE rooms SET status='available' WHERE id=?").run(session.room_id);
     db.prepare("UPDATE rooms SET status='occupied' WHERE id=?").run(room.id);

@@ -3,6 +3,7 @@
 const crypto = require("crypto");
 const db = require("./db");
 const { MINUTE, DAY, businessDate } = require("./time");
+const { isOut } = require("./care");
 const { rulesOf, rates } = require("./pricing");
 const { listOf: packagesOf } = require("./packages");
 
@@ -18,6 +19,7 @@ function stateOf(room, now) {
     const until = live.planned_minutes ? live.started_at + live.planned_minutes * MINUTE : null;
     return { state: "busy", until: until > now ? until : null };
   }
+  if (isOut(room.id)) return { state: "care", until: null };
   if (room.status !== "available") return { state: "busy", until: null };
   const next = db.prepare("SELECT start_at FROM bookings WHERE room_id=? AND status='confirmed' AND start_at<=? AND end_at>? ORDER BY start_at").get(room.id, now + SOON, now);
   return next ? { state: "booked", until: next.start_at } : { state: "free", until: null };

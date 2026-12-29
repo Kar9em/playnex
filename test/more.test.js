@@ -114,3 +114,61 @@ test("the TV shows what is free and never who is playing", async () => {
   assert.equal((await tv()).status, 404);
   assert.equal((await client()("GET", "/tv/anything")).status, 200);
 });
+
+test("a faulty room can't be booked or started, and its repair is an expense", async () => {
+  const shop = await place("repairs"), staff = client(), room = ok(await shop("POST", "/api/rooms", { name: "1", hourly_price: 60 }), 201), today = time.businessDate();
+  ok(await shop("POST", "/api/owner/staff", { name: "سارة", username: "repairs.staff", password: "password-1" }), 201);
+  ok(await staff("POST", "/api/login", { username: "repairs.staff", password: "password-1" }));
+  assert.equal((await staff("POST", "/api/owner/faults", { room: 1, title: "x" })).status, 404, "another place's room");
+  ok(await staff("POST", "/api/owner/faults", { room: room.id, title: "الشاشة بتفصل", out: true }), 201);
+  assert.equal((await staff("POST", `/api/rooms/${room.id}/session`, {})).status, 409);
+  const url = `/api/places/${shop.id}/availability`, date = ok(await staff("GET", url)).days[2].date, free = async () => ok(await staff("GET", `${url}?room=${room.id}&date=${date}&hours=1`)).slots.some(s => s.free);
+  assert.equal(await free(), false);
+  const board = async () => { const b = ok(await shop("GET", "/api/owner/board")); return [b.rooms[0].out, b.care]; };
+  assert.deepEqual(await board(), ["الشاشة بتفصل", 1]);
+  const [fault] = ok(await staff("GET", "/api/owner/care")).open;
+  assert.equal(fault.by_name, "سارة");
+  assert.equal((await staff("POST", `/api/owner/faults/${fault.id}/fix`, { cost: 200 })).status, 403, "staff pay from an open drawer");
+  ok(await staff("POST", "/api/owner/shift/open", { opening: 500 }), 201);
+  ok(await staff("POST", `/api/owner/faults/${fault.id}/fix`, { cost: 200, note: "كابل جديد" }));
+  assert.deepEqual([await free(), await board()], [true, [null, 0]]);
+  assert.equal(ok(await shop("GET", "/api/owner/shift")).open.summary.expected, 300);
+  assert.deepEqual(ok(await shop("GET", `/api/owner/reports?from=${today}&to=${today}`)).expenses, [{ name: "صيانة", count: 1, amount: 200 }]);
+  assert.ok(!("cost" in ok(await staff("GET", "/api/owner/care")).done[0]));
+
+  assert.equal((await staff("POST", "/api/owner/upkeep", { room: "all", name: "تنضيف", next_on: today, every_days: 90 })).status, 403);
+  for (const bad of [{ next_on: "2020-01-01" }, { every_days: 5 }, { name: "" }]) assert.equal((await shop("POST", "/api/owner/upkeep", { room: "all", name: "تنضيف", next_on: today, every_days: 90, ...bad })).status, 400);
+  ok(await shop("POST", "/api/owner/upkeep", { room: "all", name: "تنضيف", next_on: today, every_days: 90 }), 201);
+  assert.deepEqual(await board(), [null, 1]);
+  ok(await staff("POST", `/api/owner/upkeep/${ok(await staff("GET", "/api/owner/care")).upkeep[0].id}/done`));
+  const after = ok(await staff("GET", "/api/owner/care"));
+  assert.deepEqual([after.upkeep[0].next_on, after.done[0].title, await board()], [time.addDays(today, 90), "تنضيف", [null, 0]]);
+
+  ok(await staff("POST", `/api/rooms/${room.id}/session`, {}), 201);
+  const live = await running(shop, room.id); wind(live.id, HOUR - 5000);
+  ok(await staff("POST", `/api/sessions/${live.id}/end`, { total: 50 }));
+  ok(await staff("POST", "/api/owner/shift/close", { counted: 340 }));
+  const [sara] = ok(await shop("GET", `/api/owner/reports?from=${today}&to=${today}`)).team;
+  assert.deepEqual([sara.name, sara.sessions, sara.collected, sara.discounts, sara.shifts, sara.difference], ["سارة", 1, 50, 10, 1, -10]);
+});
+
+test("a complaint reaches the owner alone, and the answer reaches the customer", async () => {
+  const shop = await place("grumbles"), other = await place("grumbles2"), staff = client(), guest = await customer("angry@example.com");
+  ok(await shop("POST", "/api/owner/staff", { name: "سارة", username: "grumbles.staff", password: "password-1" }), 201);
+  ok(await staff("POST", "/api/login", { username: "grumbles.staff", password: "password-1" }));
+  const send = body => guest("POST", "/api/complaints", { placeId: shop.id, about: "المعاملة", body: "الموظف كان بيزعق", name: "منى", ...body });
+  assert.equal((await client()("POST", "/api/complaints", { placeId: shop.id })).status, 401);
+  for (const bad of [{ about: "x" }, { body: "" }, { name: "" }, { phone: "12" }]) assert.equal((await send(bad)).status, 400);
+  ok(await send(), 201);
+  assert.equal((await staff("GET", "/api/owner/complaints")).status, 403);
+  assert.ok(!("complaints" in ok(await staff("GET", "/api/owner/board"))));
+  assert.equal(ok(await shop("GET", "/api/owner/board")).complaints, 1);
+  const [c] = ok(await shop("GET", "/api/owner/complaints"));
+  assert.equal((await other("POST", `/api/owner/complaints/${c.id}`, { status: "solved", reply: "x" })).status, 404);
+  assert.equal((await shop("POST", `/api/owner/complaints/${c.id}`, { status: "solved" })).status, 400);
+  ok(await shop("POST", `/api/owner/complaints/${c.id}`, { status: "solved", reply: "حقك علينا" }));
+  const [mine] = ok(await guest("GET", "/api/complaints"));
+  assert.deepEqual([mine.status, mine.reply], ["solved", "حقك علينا"]);
+  ok(await send(), 201); ok(await send(), 201); ok(await send(), 201);
+  assert.equal((await send()).status, 409);
+});

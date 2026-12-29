@@ -164,6 +164,7 @@ async function placePage(view, id) {
     const message = event.target.closest("#message");
     if (message) asCustomer(() => run(message, async () => openChat((await api("POST", "/api/customer/conversations", { placeId: data[0].id })).id, "customer", data[0].name)));
     else if (event.target.closest("#like")) asCustomer(() => run(event.target.closest("#like"), async () => { await api(data[3] ? "DELETE" : "PUT", `/api/customer/favorites/${data[0].id}`); toast(data[3] ? "اتشال من المفضلة." : "اتحفظ في المفضلة."); await refresh(); }));
+    else if (event.target.closest("#complain")) asCustomer(async () => complaintForm(data[0], (await api("GET", "/api/customer/me")).customer));
     else if (event.target.closest("#rate")) asCustomer(() => rateForm(data[0].id, refresh));
     else if (event.target.closest("#events")) tournamentClicks(event);
   };
@@ -191,7 +192,7 @@ function placeHtml(p, menu, events, liked) {
       <div class="stack">
         <section class="panel stack"><h2>عن المكان</h2>${p.description ? `<p>${esc(p.description)}</p>` : ""}
           <div class="lines">${info.map(([k, v]) => `<div><p class="muted small">${k}</p><p>${v}</p></div>`).join("")}</div>
-          ${role === "owner" ? "" : `<button class="btn ghost" id="message">ابعت رسالة للمكان</button>`}</section>
+          ${role === "owner" ? "" : `<button class="btn ghost" id="message">ابعت رسالة للمكان</button><button class="link small" id="complain">عندك شكوى؟</button>`}</section>
         ${here.length ? `<section class="panel stack" id="events"><h2>البطولات الجاية</h2><div class="lines">${here.map(t => tournamentHtml(t)).join("")}</div></section>` : ""}
         ${p.packages.length ? `<section class="panel stack"><h2>باقات واشتراكات</h2><div class="lines">${p.packages.map(k => `<div class="row between"><div><strong>${esc(k.name)}</strong><p class="muted small">${packageText(k)}</p></div><strong class="num">${money(k.price)}</strong></div>`).join("")}</div><p class="muted small">الشرا من المكان برقم تليفونك.</p></section>` : ""}
         ${menu.length ? `<section class="panel stack"><h2>المنيو</h2><div class="lines">${menu.map(m => `<div class="row between"><span>${esc(m.name)}</span><span class="num">${money(m.price)}</span></div>`).join("")}</div></section>` : ""}
@@ -395,11 +396,11 @@ const BOOKING = { pending: "مستني موافقة المكان", confirmed: "�
 async function accountPage(view) {
   document.title = "حجوزاتي | Pausa";
   const { customer } = await api("GET", "/api/customer/me");
-  view.innerHTML = `<div class="split"><section class="panel stack"><div><h1>حجوزاتي</h1><p class="muted small">داخل بـ <bdi>${esc(customer.contact)}</bdi></p></div><div class="lines" id="bookings"></div></section><div class="stack"><section class="panel stack" id="alerts"></section><section class="panel stack" id="waiting" hidden></section><section class="panel stack" id="loyalty" hidden></section><section class="panel stack"><h2>رسايلي</h2><div id="chats"></div></section></div></div>`;
+  view.innerHTML = `<div class="split"><section class="panel stack"><div><h1>حجوزاتي</h1><p class="muted small">داخل بـ <bdi>${esc(customer.contact)}</bdi></p></div><div class="lines" id="bookings"></div></section><div class="stack"><section class="panel stack" id="alerts"></section><section class="panel stack" id="waiting" hidden></section><section class="panel stack" id="loyalty" hidden></section><section class="panel stack" id="complaints" hidden></section><section class="panel stack"><h2>رسايلي</h2><div id="chats"></div></section></div></div>`;
   let last = "";
   async function refresh() {
-    const [bookings, chats, { points: loyalty, packages }, waiting] = await Promise.all([api("GET", "/api/customer/bookings"), api("GET", "/api/customer/conversations"), api("GET", "/api/customer/loyalty"), api("GET", "/api/customer/waitlist")]);
-    const now = JSON.stringify([bookings, chats, loyalty, packages, waiting]);
+    const [bookings, chats, { points: loyalty, packages }, waiting, complaints] = await Promise.all([api("GET", "/api/customer/bookings"), api("GET", "/api/customer/conversations"), api("GET", "/api/customer/loyalty"), api("GET", "/api/customer/waitlist"), api("GET", "/api/complaints")]);
+    const now = JSON.stringify([bookings, chats, loyalty, packages, waiting, complaints]);
     if (now === last || !$("#bookings")) return;
     last = now;
     const groupOf = b => b.group_id ? bookings.filter(x => x.group_id === b.group_id && ["pending", "confirmed"].includes(x.status)).length : 1;
@@ -412,6 +413,8 @@ async function accountPage(view) {
     }).join("") || `<p class="muted">لسه ما حجزتش. <a href="/" data-go>شوف الأماكن</a></p>`);
     $("#waiting").hidden = !waiting.length;
     morph($("#waiting"), `<h2>قايمة الانتظار</h2><div class="lines">${waiting.map(w => `<div class="row between" data-id="${w.id}"><div><a href="/place/${w.place_id}" data-go><strong>${esc(w.place_name)}</strong></a><p class="small">${esc(w.room_name)}، ${dayAndTime(w.start_at)}</p>${w.notified_at ? `<p class="small available">فضي، وبلغناك. احجزه لو لسه متاح.</p>` : ""}</div><button class="btn ghost slim" data-unwait="${w.id}">شيل</button></div>`).join("")}</div>`);
+    $("#complaints").hidden = !complaints.length;
+    morph($("#complaints"), `<h2>شكاويّ</h2><div class="lines">${complaints.map(c => `<div data-id="${c.id}"><div class="row between"><strong>${esc(c.place_name)}، ${esc(c.about)}</strong><span class="badge ${COMPLAINT[c.status][1]}">${c.status === "new" ? "وصلت للمكان" : COMPLAINT[c.status][0]}</span></div><p class="muted small">${esc(c.body)}</p>${c.reply ? `<p>رد المكان: ${esc(c.reply)}</p>` : ""}</div>`).join("")}</div>`);
     $("#loyalty").hidden = !loyalty.length && !packages.length;
     morph($("#loyalty"), `<h2>رصيدي في الأماكن</h2><div class="lines">${packages.map(k => `<div><a href="/place/${k.place_id}" data-go><strong>${esc(k.place_name)}</strong></a><p class="muted small">${esc(k.name)}: ${leftText(k)}.</p></div>`).join("")}${loyalty.map(l => `<div><div class="row between"><a href="/place/${l.place_id}" data-go><strong>${esc(l.place_name)}</strong></a>${l.gifts ? `<span class="badge confirmed">ليك ${hoursLabel(l.gifts * 60)} هدية</span>` : ""}</div>
       <p class="muted small">نقط الولاء: ${hoursLabel(l.minutes)}، و${loyaltyRule(l.hours)}.</p></div>`).join("")}</div>`);

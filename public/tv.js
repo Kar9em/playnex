@@ -11,7 +11,7 @@
     byId("rooms").style.gridTemplateColumns = "repeat(" + columns + ", minmax(0, 1fr))";
     byId("rooms").className = n > 8 ? "many" : "";
     byId("rooms").innerHTML = data.rooms.map(function (r) {
-      var state = r.state === "free" ? "فاضية" : r.state === "booked" ? "محجوزة " + clock(r.until) : r.until ? "مشغولة لحد " + clock(r.until) : "مشغولة";
+      var state = r.state === "free" ? "فاضية" : r.state === "care" ? "في الصيانة" : r.state === "booked" ? "محجوزة " + clock(r.until) : r.until ? "مشغولة لحد " + clock(r.until) : "مشغولة";
       return '<div class="room ' + r.state + '"><h2>' + esc(r.name) + (r.device ? ' <bdi class="device">' + esc(r.device) + "</bdi>" : "") + '</h2><p class="state">' + state + '</p><p class="price">' + (r.rate ? esc(r.rate) + ": " : "") + r.price + " جنيه للساعة" + (r.multi === null ? "" : "، مالتي " + r.multi) + "</p></div>";
     }).join("");
   }

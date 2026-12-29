@@ -5,7 +5,7 @@ const plainDay = new Intl.DateTimeFormat(LOCALE, { timeZone: "UTC", weekday: "sh
 const showDay = date => plainDay.format(Date.parse(date));
 const shiftDay = (date, days) => new Date(Date.parse(date) + days * 86400000).toISOString().slice(0, 10);
 const MOVES = { purchase: "شراء", sale: "بيع", return: "رجوع", count: "جرد", waste: "هالك", used: "استخدام" };
-const REPORTS = [["summary", "ملخص"], ["play", "اللعب"], ["sales", "المبيعات"], ["costs", "المصروفات والمشتريات"], ["stock", "المخزون"]];
+const REPORTS = [["summary", "ملخص"], ["play", "اللعب"], ["sales", "المبيعات"], ["costs", "المصروفات والمشتريات"], ["stock", "المخزون"], ["team", "أداء الموظفين"]];
 let reportView = visit.get("report") || "summary", reportRange = visit.get("range") || "today";
 
 /** Columns: [label, row => html, numeric]. */
@@ -154,6 +154,9 @@ function accountPages(page) {
     costs: r => `<div class="halves">${section("المصروفات", tableHtml(r.expenses, [["النوع", x => esc(x.name)], ["العدد", x => amount(x.count), true], ["المبلغ", x => money(x.amount), true]], "مفيش مصروفات في الفترة دي."))}
       ${section("المشتريات", tableHtml(r.purchases, [["الصنف", x => esc(x.name)], ["الكمية", x => amount(x.qty), true], ["المبلغ", x => money(x.amount), true]], "مفيش مشتريات في الفترة دي."))}</div>
       ${section("حسب المورّد", tableHtml(r.suppliers, [["المورّد", x => esc(x.name || "من غير اسم")], ["الفواتير", x => amount(x.count), true], ["المبلغ", x => money(x.amount), true]], "مفيش مشتريات في الفترة دي."))}`,
+    team: r => section("أداء كل واحد", tableHtml(r.team, [["الاسم", x => esc(x.name || "صاحب المكان")], ["جلسات حاسبها", x => amount(x.sessions), true], ["حساب الجلسات", x => money(x.collected), true], ["متوسط الجلسة", x => x.sessions ? money(Math.round(x.collected / x.sessions)) : "", true], ["بيع بوفيه وباقات", x => money(x.sales), true], ["خصومات", x => money(x.discounts), true], ["على الحساب", x => money(x.debt), true]], "مفيش شغل في الفترة دي."))
+      + section("الورديات", tableHtml(r.team.filter(x => x.shifts), [["الاسم", x => esc(x.name || "صاحب المكان")], ["ورديات", x => amount(x.shifts), true], ["الساعات", x => amount(Math.round(x.hours * 10) / 10), true], ["الدرج", x => x.difference ? `<span class="badge ${x.difference < 0 ? "rejected" : "pending"}">${x.difference < 0 ? "عجز" : "زيادة"} ${money(Math.abs(x.difference))}</span>` : "مظبوط", true]], "مفيش ورديات اتقفلت في الفترة دي."))
+      + `<p class="muted small">الخصومات هي اللي اتكتبت بالإيد وقت الحساب، من غير الكوبونات والباقات والساعات الهدية.</p>`,
     stock: r => section("المخزون دلوقتي", `<p>القيمة: <strong class="num">${money(r.stock_value)}</strong></p>${tableHtml(r.stock, [["الصنف", x => `${esc(x.name)}${x.low ? ` <span class="badge pending">قرب يخلص</span>` : ""}`], ["الموجود", left, true], ["تكلفة الواحدة", x => x.cost === null ? "مش مسجلة" : money(x.cost), true], ["القيمة", x => money(x.value), true]], "لسه مفيش أصناف ليها رصيد.")}`)
       + section("هالك واستخدام وجرد في الفترة", `<div class="lines">${sumLine("هالك", r.total.waste)}${sumLine("خامات مستخدمة", r.total.materials)}${sumLine(r.total.shortage < 0 ? "زيادة الجرد" : "عجز الجرد", Math.abs(r.total.shortage))}</div>`)
   };
@@ -229,5 +232,5 @@ function accountPages(page) {
     else return false;
     return true;
   }
-  return { drawStock, drawMoney, drawReports, debtsHtml, orderForm, debtFields, debtSetup, click };
+  return { drawerField, drawStock, drawMoney, drawReports, debtsHtml, orderForm, debtFields, debtSetup, click };
 }

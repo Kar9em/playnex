@@ -68,6 +68,7 @@ const SHEETS = {
   sales: r => [["الصنف", "الكمية", "المبيعات", "التكلفة", "الربح"], ...r.items.map(x => [x.name, x.qty, x.amount, x.cost, x.profit])],
   costs: r => [["المصروف", "العدد", "المبلغ"], ...r.expenses.map(x => [x.name, x.count, x.amount]), [], ["المشتريات", "الكمية", "المبلغ"], ...r.purchases.map(x => [x.name, x.qty, x.amount]),
     [], ["التاريخ", "العملية", "البند", "الكمية", "المبلغ", "ملاحظة أو مورّد"], ...r.ledger.map(x => [x.date, x.type, x.name, x.qty, x.amount, x.note])],
+  team: r => [["الموظف", "الجلسات", "حساب الجلسات", "بيع بوفيه وباقات", "خصومات", "على الحساب", "الورديات", "ساعات الورديات", "فرق الدرج"], ...r.team.map(x => [x.name || "صاحب المكان", x.sessions, x.collected, x.sales, x.discounts, x.debt, x.shifts, x.hours, x.difference])],
   stock: r => [["الصنف", "الموجود", "الوحدة", "تكلفة الواحدة", "القيمة"], ...r.stock.map(x => [x.name, x.stock, x.unit, x.cost, x.value])]
 };
 router.get("/owner/reports.csv", owner, wrap((req, res) => {

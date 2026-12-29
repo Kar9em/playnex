@@ -2,6 +2,13 @@
 // Every version in package.json needs an entry here. A version with no items reaches open pages without a message.
 // for: "all", "owner" (people running a place), "staff" (who work for them) or "customer" (also visitors who have not signed in).
 const RELEASES = [
+  { version: "2.18.0", items: [
+    { for: "owner", text: "الصيانة: سجّل أعطال كل جهاز ومواعيد صيانته، ووقّف الروم عن الحجز لحد ما تتصلّح." },
+    { for: "owner", text: "أداء الموظفين في «التقارير»: كل واحد حاسب كام جلسة، وخصوماته، وفرق الدرج في وردياته." },
+    { for: "owner", text: "شكاوى العملاء بتوصلك لوحدك، وتقدر ترد وتتابعها لحد ما تتحل." },
+    { for: "staff", text: "دراع أو جهاز عطل؟ سجّله من «الصيانة»." },
+    { for: "customer", text: "عندك شكوى من مكان؟ ابعتها من صفحته، وتابع الرد من «حجوزاتي»." }
+  ] },
   { version: "2.17.0", items: [
     { for: "owner", text: "شاشة عرض للتلفزيون: الرومات الفاضية والأسعار والعروض والبطولات، بتتحدّث لوحدها. افتحها من «شاشة العرض»." },
     { for: "staff", text: "الحجز الجماعي بيوصل كطلب واحد، وتأكيده بيأكد كل روماته." },

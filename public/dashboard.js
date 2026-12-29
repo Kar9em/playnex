@@ -6,12 +6,12 @@ async function dashboardPage(view) {
   document.title = "لوحة التحكم | Pausa";
   let place = await api("GET", "/api/me"), board = await api("GET", "/api/owner/board"), clockGap = board.now - Date.now(), menu = await api("GET", "/api/owner/menu");
   const staff = Boolean(place.staff);
-  const tabs = staff ? [["today", "النهارده"], ["bookings", "الحجوزات"], ["chats", "الرسايل"], ["shift", "الوردية"]] : [["today", "النهارده"], ["bookings", "الحجوزات"], ["chats", "الرسايل"], ["shift", "الوردية"], ["stock", "البوفيه والمخزون"], ["qr", "QR الطلبات"], ["screen", "شاشة العرض"], ["perks", "الأسعار والولاء"], ["money", "الحسابات"], ["reports", "التقارير"], ["events", "البطولات"], ["history", "السجل"], ["staff", "الموظفين"], ["place", "بيانات المكان"], ["verify", "التوثيق"]];
+  const tabs = staff ? [["today", "النهارده"], ["bookings", "الحجوزات"], ["chats", "الرسايل"], ["shift", "الوردية"], ["care", "الصيانة"]] : [["today", "النهارده"], ["bookings", "الحجوزات"], ["chats", "الرسايل"], ["shift", "الوردية"], ["complaints", "الشكاوى"], ["care", "الصيانة"], ["stock", "البوفيه والمخزون"], ["qr", "QR الطلبات"], ["screen", "شاشة العرض"], ["perks", "الأسعار والولاء"], ["money", "الحسابات"], ["reports", "التقارير"], ["events", "البطولات"], ["history", "السجل"], ["staff", "الموظفين"], ["place", "بيانات المكان"], ["verify", "التوثيق"]];
   view.innerHTML = `<div class="stack"><div class="row between"><div class="who" id="who"></div><span id="verification"></span></div><div class="tabs" role="tablist" id="tabs"></div><div id="tab" class="stack"></div></div>`;
   const tab = $("#tab"), pending = () => board.bookings.filter(b => b.status === "pending" && b.start_at > board.now);
   const now = () => Date.now() + clockGap;
   const page = { paint, now, staff, current: () => dashboardTab, shift: () => board.shift, menu: () => menu, packages: () => board.packages, refreshMenu: async () => { menu = await api("GET", "/api/owner/menu"); }, reload: () => reload(), redraw: () => draw[dashboardTab]() };
-  const accounts = accountPages(page), team = teamPages(page, accounts), perks = perkPages(page), qr = qrPages(page, () => place);
+  const accounts = accountPages(page), team = teamPages(page, accounts), perks = perkPages(page), care = carePages(page, accounts), qr = qrPages(page, () => place);
 
   // The first drawing of a tab fills it, and later ones change only what is new in it.
   let painted = false;
@@ -22,7 +22,7 @@ async function dashboardPage(view) {
   function drawHead() {
     $("#who").innerHTML = `${logoHtml(place)}<div><h1>${esc(place.name)}</h1>${staff ? `<p class="muted small">داخل باسم ${esc(place.staff.name)}</p>` : ""}</div>`;
     $("#verification").innerHTML = place.suspended ? `<span class="badge rejected">الإدارة وقفت ظهور المكان. تواصل معاها.</span>` : `<span class="badge ${place.verification || ""}">${VERIFY[place.verification] || "لسه مش ظاهر للعملاء"}</span>`;
-    const counts = { today: board.orders.length, bookings: pending().length, chats: board.unread, stock: board.low_stock };
+    const counts = { today: board.orders.length, bookings: pending().length, chats: board.unread, stock: board.low_stock, care: board.care, complaints: board.complaints };
     morph($("#tabs"), tabs.map(([key, label]) => `<button class="chip" role="tab" data-tab="${key}" aria-selected="${dashboardTab === key}">${label}${counts[key] ? `<span class="count">${counts[key]}</span>` : ""}</button>`).join(""));
   }
   // A sound for new requests and messages, and once when a session runs past its time.
@@ -43,10 +43,11 @@ async function dashboardPage(view) {
     } catch { /* No sound until the page has been clicked once. */ }
   }
   async function reload() {
-    const fresh = await api("GET", "/api/owner/board"), known = new Set(board.bookings.map(b => b.id)), unread = board.unread, ordered = new Set(board.orders.map(o => o.id));
+    const fresh = await api("GET", "/api/owner/board"), known = new Set(board.bookings.map(b => b.id)), unread = board.unread, grumbles = board.complaints, ordered = new Set(board.orders.map(o => o.id));
     board = fresh;
     if (pending().some(b => !known.has(b.id))) { beep(); toast("طلب حجز جديد."); }
     else if (board.orders.some(o => !ordered.has(o.id))) { beep(); toast("طلب جديد من ترابيزة."); }
+    else if (board.complaints > grumbles) { beep(); toast("شكوى جديدة من عميل."); }
     else if (board.unread > unread) { beep(); toast("رسالة جديدة من عميل."); }
     clockGap = board.now - Date.now();
     if (!$("#tabs")) return;
@@ -71,6 +72,7 @@ async function dashboardPage(view) {
     const s = r.session, next = nextBooking(r);
     const nextLine = next ? `<p class="small muted">${next.start_at <= now() + 1800000 ? "حجز" : "الحجز الجاي"}: ${esc(next.customer_name)}، ${next.start_at - now() > 64800000 ? dayAndTime(next.start_at) : clock(next.start_at)}</p>` : "";
     const head = `<div class="row between"><h3>${esc(r.name)}</h3><span class="muted small">${consoleHtml(r.console_type)}، ${rateText(r)}</span></div>${r.now && !s ? `<p class="small"><strong>${esc(r.now.name)}:</strong> ${r.now.multi === null ? money(r.now.single) : `سنجل ${money(r.now.single)}، مالتي ${money(r.now.multi)}`} للساعة دلوقتي</p>` : ""}`;
+    if (!s && r.out) return `<div class="room" data-room="${r.id}">${head}<p class="muted">خارج الخدمة: ${esc(r.out)}</p>${nextLine}<div><button class="btn ghost slim" data-tab="care">افتح الصيانة</button></div></div>`;
     if (!s) return `<div class="room" data-room="${r.id}">${head}<p class="${r.status}">${r.status === "available" ? "فاضية" : "مشغولة"}</p>${nextLine}<div class="row">
       ${next && next.start_at <= now() + 1800000 ? `<button class="btn slim" data-arrived="${next.id}">${esc(next.customer_name)} وصل، ابدأ</button>` : ""}<button class="btn slim ${next && next.start_at <= now() + 1800000 ? "ghost" : ""}" data-start>ابدأ جلسة</button>
       <button class="btn ghost slim" data-toggle="${r.status === "available" ? "occupied" : "available"}">${r.status === "available" ? "علّمها مشغولة" : "علّمها فاضية"}</button></div></div>`;
@@ -229,7 +231,7 @@ async function dashboardPage(view) {
     };
   }
 
-  const draw = { today: drawToday, bookings: drawBookings, chats: drawChats, qr: qr.drawQr, screen: qr.drawScreen, perks: perks.drawPerks, shift: team.drawShift, staff: team.drawStaff, stock: accounts.drawStock, money: accounts.drawMoney, reports: accounts.drawReports, events: drawEvents, history: drawHistory, place: drawPlace, verify: drawVerify };
+  const draw = { today: drawToday, bookings: drawBookings, chats: drawChats, qr: qr.drawQr, screen: qr.drawScreen, care: care.drawCare, complaints: care.drawComplaints, perks: perks.drawPerks, shift: team.drawShift, staff: team.drawStaff, stock: accounts.drawStock, money: accounts.drawMoney, reports: accounts.drawReports, events: drawEvents, history: drawHistory, place: drawPlace, verify: drawVerify };
   async function show(key) {
     if (!tabs.some(([known]) => known === key)) key = "today";
     rememberTab(key);
@@ -256,7 +258,7 @@ async function dashboardPage(view) {
     if (!button) return;
     const room = board.rooms.find(r => r.id === Number(hit("[data-room]")?.dataset.room)), d = button.dataset;
     if (d.tab) return run(null, () => show(d.tab));
-    if (accounts.click(button) || team.click(button) || perks.click(button) || qr.click(button)) return;
+    if (accounts.click(button) || team.click(button) || perks.click(button) || qr.click(button) || care.click(button)) return;
     if (d.orderAct) return act(button, "POST", `/api/owner/orders/${d.id}/${d.orderAct}`).then(done => { if (done && d.orderAct === "accept") toast(done.on_session ? "الطلب نزل على حساب الجلسة." : "الطلب اتقبل واتسجل بيع كاش."); });
     if (d.chat) return openChat(Number(d.chat), "owner", d.title, () => { drawChats().catch(() => {}); reload().catch(() => {}); });
     if (d.act) {
@@ -280,7 +282,7 @@ async function dashboardPage(view) {
       });
     }
     if ("move" in d) {
-      const free = board.rooms.filter(r => !r.session && r.status === "available");
+      const free = board.rooms.filter(r => !r.session && !r.out && r.status === "available");
       if (!free.length) return toast("مفيش روم فاضية دلوقتي.", true);
       return openForm({
         title: `انقل جلسة ${room.name}`, submit: "انقل", text: "الوقت والطلبات بيتنقلوا معاها. اللي فات بيتحسب بسعر الروم القديمة، والباقي بسعر الجديدة.",

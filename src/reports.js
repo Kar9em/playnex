@@ -65,6 +65,10 @@ function report(placeId, from, to) {
   for (const e of entries) byDate.get(e.on_date)[e.kind === "income" ? "other" : "expenses"] += e.amount;
   for (const p of purchases) byDate.get(p.on_date).purchases += p.total;
 
+  const discount = s => s.time_amount + s.items_amount - s.total - s.package_value - s.gift - s.coupon_off;
+  const counter = db.prepare("SELECT by_name,price*qty AS amount FROM counter_sales WHERE place_id=? AND sold_at>=? AND sold_at<?").all(...range), packs = db.prepare("SELECT by_name,price AS amount FROM package_sales WHERE place_id=? AND sold_at>=? AND sold_at<?").all(...range);
+  const shifts = db.prepare("SELECT name AS by_name,closed_at-opened_at AS length,counted-expected AS difference FROM shifts WHERE place_id=? AND closed_at>=? AND closed_at<?").all(...range);
+  const only = (kind, part) => row => row.kind === kind ? part(row) : 0, tag = (rows, kind) => rows.map(r => ({ ...r, kind }));
   const played = { count: () => 1, hours: s => (s.ended_at - s.started_at) / MINUTE / 60, amount: s => s.time_amount };
   const stock = itemsOf(placeId).filter(i => i.stock !== null);
   return {
@@ -77,6 +81,11 @@ function report(placeId, from, to) {
     rooms: group(sessions, s => s.room_name, played).sort(byLargest("amount")),
     consoles: group(sessions, s => s.console_type || "", played).sort(byLargest("amount")),
     hours: group(sessions, s => hourOf.format(s.started_at), played).sort((a, b) => a.name.localeCompare(b.name)),
+    // Who closed each session, sold and held the drawer. An empty name is the owner.
+    team: group([...tag(sessions, "session"), ...tag(counter, "sale"), ...tag(packs, "package"), ...tag(shifts, "shift")], r => r.by_name || "", {
+      sessions: only("session", () => 1), collected: only("session", s => s.total), sales: r => ["sale", "package"].includes(r.kind) ? r.amount : 0, discounts: only("session", discount), debt: only("session", s => s.debt),
+      shifts: only("shift", () => 1), hours: only("shift", s => s.length / 3600000), difference: only("shift", s => s.difference)
+    }).sort(byLargest("sessions")),
     items: group(sold, i => i.name, { qty: i => i.qty, amount: i => i.price * i.qty, cost: i => (i.unit_cost || 0) * i.qty, profit: i => (i.price - (i.unit_cost || 0)) * i.qty, uncosted: i => i.unit_cost === null ? 1 : 0 }).sort(byLargest("amount")),
     expenses: group(expenses, e => e.category, { count: () => 1, amount: e => e.amount }).sort(byLargest("amount")),
     income: group(income, e => e.category, { count: () => 1, amount: e => e.amount }).sort(byLargest("amount")),

@@ -19,6 +19,8 @@ p, h1, h2 { margin: 0; }
 .room .state { font-size: 2.1rem; font-weight: 900; color: #ff8798; line-height: 1.4; }
 .room.free .state { color: #35d6a1; }
 .room.booked .state { color: #ffc35c; }
+.room.care { border-color: #a3b2ca; }
+.room.care .state { color: #a3b2ca; }
 .many .room { padding: .3rem 1.1rem; }
 .many .room h2, .many .room .state { font-size: 1.6rem; }
 .many .room .device, .many .room .price { font-size: 1.15rem; }

@@ -2,6 +2,7 @@ const crypto = require("crypto");
 const db = require("./db");
 const { MINUTE, addDays, cairoDate, cairoToEpoch, isDate, openWindow, currentBusinessDate } = require("./time");
 const { rulesOf, charge } = require("./pricing");
+const { isOut } = require("./care");
 const coupons = require("./coupons");
 const { localPhone } = require("./loyalty");
 const { fail } = require("./util");
@@ -18,6 +19,7 @@ function busyRanges(roomId, from, to, now = Date.now()) {
   const live = db.prepare("SELECT started_at,planned_minutes FROM play_sessions WHERE room_id=? AND ended_at IS NULL").get(roomId);
   // A session with no set length, or one running over, holds the room for the coming hour.
   if (live) ranges.push({ start: live.started_at, end: Math.max(live.planned_minutes ? live.started_at + live.planned_minutes * MINUTE : 0, now + 60 * MINUTE) });
+  if (isOut(roomId)) ranges.push({ start: 0, end: Infinity });
   return ranges;
 }
 
