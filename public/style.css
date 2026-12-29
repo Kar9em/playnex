@@ -140,6 +140,7 @@ dialog::backdrop { background: #020611cc; }
 .error { color: var(--busy); }
 .error:empty { display: none; }
 
+@media (min-width: 861px) { .tabs { flex-wrap: wrap; } }
 @media (max-width: 860px) {
   .filters { grid-template-columns: 1fr 1fr; }
   .filters > :first-child { grid-column: 1 / -1; }

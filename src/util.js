@@ -51,8 +51,8 @@ const loginSucceeded = key => counters.delete(key);
 /** A new session id on sign-in, so an id planted earlier is useless. The admin page keeps its own sign-in beside
  *  the site's, or signing in to one would sign the other out in every open tab. */
 const signIn = (req, identity) => new Promise((resolve, reject) => {
-  const { adminId, adminUntil, placeId, customerId } = req.session;
-  const kept = identity.adminId ? { placeId, customerId } : { adminId, adminUntil };
+  const { adminId, adminUntil, placeId, staffId, customerId } = req.session;
+  const kept = identity.adminId ? { placeId, staffId, customerId } : { adminId, adminUntil };
   req.session.regenerate(error => { if (error) return reject(error); Object.assign(req.session, kept, identity); resolve(); });
 });
 /** Signs out one side and leaves the other. */
@@ -63,7 +63,10 @@ function signOut(req, res, keys, done) {
 }
 
 const guard = (key, message) => (req, res, next) => req.session[key] ? next() : res.status(401).json({ error: message });
-const owner = guard("placeId", "سجّل الدخول أولاً");
+/** Anyone working for the place: its owner, or staff the owner added. Staff sessions carry both ids. */
+const team = guard("placeId", "سجّل الدخول أولاً");
+/** The owner alone. Every new route for places starts here, and is opened to staff only on purpose. */
+const owner = (req, res, next) => team(req, res, () => req.session.staffId ? res.status(403).json({ error: "الجزء ده لصاحب المكان بس." }) : next());
 const customer = guard("customerId", "سجّل دخول العميل أولاً");
 const ADMIN_AGE = 7 * 24 * 3600000; // shorter than for everyone else, counted from the last use
 const admin = (req, res, next) => {
@@ -73,4 +76,4 @@ const admin = (req, res, next) => {
 };
 const adminIdentity = adminId => ({ adminId, adminUntil: Date.now() + ADMIN_AGE });
 
-module.exports = { clean, validEmail, normalizePhone, validPhone, validLink, hash, newCode, escapeHtml, HttpError, fail, wrap, readNumber, readPrice, limit, loginKey, checkLogin, loginFailed, loginSucceeded, signIn, signOut, adminIdentity, owner, customer, admin };
+module.exports = { clean, validEmail, normalizePhone, validPhone, validLink, hash, newCode, escapeHtml, HttpError, fail, wrap, readNumber, readPrice, limit, loginKey, checkLogin, loginFailed, loginSucceeded, signIn, signOut, adminIdentity, owner, team, customer, admin };

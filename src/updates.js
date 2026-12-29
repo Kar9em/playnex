@@ -1,7 +1,12 @@
 // What each version brought, newest first. Open pages show it in the "update available" message (public/updates.js).
 // Every version in package.json needs an entry here. A version with no items reaches open pages without a message.
-// for: "all", "owner" (people running a place) or "customer" (also visitors who have not signed in).
+// for: "all", "owner" (people running a place), "staff" (who work for them) or "customer" (also visitors who have not signed in).
 const RELEASES = [
+  { version: "2.12.0", items: [
+    { for: "owner", text: "حسابات للموظفين: اعمل لكل واحد دخول باسمه من «الموظفين»، ومش هيشوف الأرباح ولا التقارير." },
+    { for: "owner", text: "الوردية: افتحها بفلوس الدرج واقفلها بالعدّ، وPausa يقولك العجز أو الزيادة على مين." },
+    { for: "owner", text: "سجّل الدفع كاش ولا تحويل، عشان حساب الدرج يطلع مظبوط." }
+  ] },
   { version: "2.11.0", items: [
     { for: "owner", text: "دفتر الشكك: علّم «هيدفع بعدين» وانت بتنهي الجلسة أو بتسجل بيع، والحساب يتكتب باسم العميل." },
     { for: "owner", text: "من «الحسابات» تشوف مين عليه كام، وتسجل الدفع كله أو جزء منه." }
@@ -25,8 +30,8 @@ const newer = (a, b) => {
 /** The news since a version, for this visitor; the admin sees everyone's. Without a version, someone signed in was here
  *  before versions were remembered and gets the last two, and anyone else is new here and gets none. */
 function news(req, res) {
-  const { placeId, customerId, adminUntil } = req.session, since = String(req.query.since || "");
-  const admin = adminUntil > Date.now(), who = placeId ? "owner" : "customer";
+  const { placeId, staffId, customerId, adminUntil } = req.session, since = String(req.query.since || "");
+  const admin = adminUntil > Date.now(), who = staffId ? "staff" : placeId ? "owner" : "customer";
   const releases = /^\d+\.\d+\.\d+$/.test(since) ? RELEASES.filter(r => newer(r.version, since)) : placeId || customerId || admin ? RELEASES.filter(r => r.items.length).slice(0, 2) : [];
   res.json(releases.flatMap(r => r.items).filter(i => admin || i.for === "all" || i.for === who).map(i => i.text));
 }

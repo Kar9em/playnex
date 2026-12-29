@@ -5,6 +5,7 @@ const bcrypt = require("bcryptjs");
 const db = require("../db");
 const { isDuplicate } = require("../sqlite");
 const { VISITED } = require("../places");
+const { staffNamed } = require("../staff");
 const { decide } = require("./business");
 const { startAnalysis, analysisOf } = require("../ai");
 const { analysisUpload, removeFile, UPLOAD_DIR, EVIDENCE_DIR } = require("../uploads");
@@ -40,6 +41,7 @@ function readPlace(b, old = {}) {
   const place = { name: value("name"), type: value("type"), username: value("username").toLowerCase(), email: value("email").toLowerCase() || null, phone: value("phone", u.normalizePhone), secondary_phone: value("secondary_phone", u.normalizePhone), address: value("address") };
   if (place.name.length < 2 || !["playstation", "cafe"].includes(place.type) || place.username.length < 3 || !u.validPhone(place.phone) || (place.email && !u.validEmail(place.email))) fail(400, "راجع الاسم والنوع واسم المستخدم والبريد ورقم الهاتف.");
   if (b.password ? String(b.password).length < 8 : !old.id) fail(400, "كلمة المرور 8 أحرف على الأقل.");
+  if (staffNamed(place.username)) fail(409, "اسم المستخدم أو البريد أو الهاتف مستخدم بالفعل.");
   return place;
 }
 router.post("/places", wrap(async (req, res) => {

@@ -5,9 +5,10 @@ const { sell, takeBack } = require("../stock");
 const { addDebt, removeMove } = require("../debts");
 const { report } = require("../reports");
 const { sendCsv } = require("../csv");
+const { nameOf, readPaid, drawerShift, openShift } = require("../shifts");
 const { readDate } = require("./stock");
 const { addDays } = require("../time");
-const { clean, fail, wrap, readNumber, owner } = require("../util");
+const { clean, fail, wrap, readNumber, owner, team } = require("../util");
 
 const CATEGORIES = {
   expense: ["إيجار", "كهرباء", "مياه وغاز", "إنترنت", "مرتبات", "صيانة", "ألعاب واشتراكات", "أجهزة ودراعات", "نظافة", "إعلانات", "ضرايب ورسوم", "أخرى"],
@@ -17,11 +18,14 @@ router.get("/owner/entries", owner, (req, res) => {
   const list = kind => db.prepare("SELECT id,category,amount,note,on_date FROM cash_entries WHERE place_id=? AND kind=? ORDER BY on_date DESC,id DESC LIMIT 50").all(req.session.placeId, kind);
   res.json({ categories: CATEGORIES, income: list("income"), expense: list("expense") });
 });
-router.post("/owner/entries", owner, wrap((req, res) => {
+router.post("/owner/entries", team, wrap((req, res) => {
+  // Staff write only what they paid out of the open drawer, today.
+  const { staffId, placeId } = req.session;
+  if (staffId && (req.body.kind !== "expense" || !openShift(placeId))) fail(403, "افتح الوردية الأول، وبعدها سجّل المصروف اللي طلع من الدرج.");
   const { kind, category } = req.body;
   if (!Object.hasOwn(CATEGORIES, String(kind)) || !CATEGORIES[kind].includes(category)) fail(400, "اختار النوع من القائمة.");
   const amount = readNumber(req.body.amount, "اكتب مبلغ صحيح.", { min: 0.01, max: 10000000 });
-  db.prepare("INSERT INTO cash_entries(place_id,kind,category,amount,note,on_date) VALUES(?,?,?,?,?,?)").run(req.session.placeId, kind, category, amount, clean(req.body.note).slice(0, 120), readDate(req.body.date));
+  db.prepare("INSERT INTO cash_entries(place_id,kind,category,amount,note,on_date,shift_id) VALUES(?,?,?,?,?,?,?)").run(placeId, kind, category, amount, clean(req.body.note).slice(0, 120), readDate(staffId ? "" : req.body.date), staffId ? openShift(placeId).id : drawerShift(req));
   res.status(201).json({ success: true });
 }));
 router.delete("/owner/entries/:id", owner, (req, res) => {
@@ -29,11 +33,11 @@ router.delete("/owner/entries/:id", owner, (req, res) => {
   res.json({ success: true });
 });
 
-router.get("/owner/sales", owner, (req, res) => res.json(db.prepare("SELECT id,name,price,qty,sold_at FROM counter_sales WHERE place_id=? ORDER BY id DESC LIMIT 50").all(req.session.placeId)));
-router.post("/owner/sales", owner, wrap((req, res) => {
+router.get("/owner/sales", owner, (req, res) => res.json(db.prepare("SELECT id,name,price,qty,sold_at,by_name FROM counter_sales WHERE place_id=? ORDER BY id DESC LIMIT 50").all(req.session.placeId)));
+router.post("/owner/sales", team, wrap((req, res) => {
   db.transaction(() => {
     const line = sell(req.session.placeId, req.body);
-    const { lastInsertRowid: saleId } = db.prepare("INSERT INTO counter_sales(place_id,item_id,name,price,qty,unit_cost,stocked,sold_at) VALUES(@place,@item_id,@name,@price,@qty,@unit_cost,@stocked,@now)").run({ place: req.session.placeId, now: Date.now(), ...line });
+    const { lastInsertRowid: saleId } = db.prepare("INSERT INTO counter_sales(place_id,item_id,name,price,qty,unit_cost,stocked,sold_at,debt,paid_by,by_name) VALUES(@place,@item_id,@name,@price,@qty,@unit_cost,@stocked,@now,@debt,@paid,@by)").run({ place: req.session.placeId, now: Date.now(), ...line, debt: req.body.on_debt ? line.price * line.qty : 0, paid: readPaid(req.body), by: nameOf(req) });
     if (req.body.on_debt) addDebt(req.session.placeId, { name: req.body.debt_name, phone: req.body.debt_phone, amount: line.price * line.qty, kind: "sale", note: line.name, saleId });
   })();
   res.status(201).json({ success: true });
@@ -72,4 +76,4 @@ router.get("/owner/reports.csv", owner, wrap((req, res) => {
   sendCsv(res, `pausa-${type}-${r.from}-${r.to}.csv`, SHEETS[type](r));
 }));
 
-module.exports = router;
+module.exports = Object.assign(router, { CATEGORIES });

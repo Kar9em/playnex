@@ -3,8 +3,9 @@ const router = require("express").Router();
 const db = require("../db");
 const { listedPlace } = require("../places");
 const { round, ownItem, itemOf, itemsOf, move, receive, undoReceive } = require("../stock");
+const { drawerShift } = require("../shifts");
 const { businessDate, isDate } = require("../time");
-const { clean, fail, wrap, readNumber, readPrice, owner } = require("../util");
+const { clean, fail, wrap, readNumber, readPrice, owner, team } = require("../util");
 
 const MAX_ITEMS = 300;
 const readQty = value => round(readNumber(value, "اكتب كمية صحيحة.", { min: 0.001, max: 100000 }));
@@ -23,7 +24,10 @@ function readItem(b, id = 0, placeId) {
   if (db.prepare("SELECT 1 FROM menu_items WHERE place_id=? AND name=? AND id<>?").get(placeId, item.name, id)) fail(409, "فيه صنف بنفس الاسم.");
   return item;
 }
-router.get("/owner/menu", owner, (req, res) => res.json(itemsOf(req.session.placeId)));
+router.get("/owner/menu", team, (req, res) => {
+  const items = itemsOf(req.session.placeId);
+  res.json(req.session.staffId ? items.map(({ cost: _cost, ...item }) => item) : items); // costs would give away the profit
+});
 router.post("/owner/menu", owner, wrap((req, res) => {
   const place = req.session.placeId, item = readItem(req.body, 0, place), stock = optional(req.body.stock, v => readNumber(v, "اكتب كمية صحيحة."));
   if (itemsOf(place).length >= MAX_ITEMS) fail(400, `أقصى عدد ${MAX_ITEMS} صنف.`);
@@ -53,9 +57,10 @@ router.post("/owner/menu/:id/take", owner, wrap((req, res) => {
 router.get("/owner/purchases", owner, (req, res) => res.json(db.prepare("SELECT id,item_name,supplier,qty,total,on_date FROM purchases WHERE place_id=? ORDER BY on_date DESC,id DESC LIMIT 50").all(req.session.placeId)));
 router.post("/owner/purchases", owner, wrap((req, res) => {
   const b = req.body, item = ownItem(req.session.placeId, b.item_id), qty = readQty(b.qty), total = readNumber(b.total, "اكتب المبلغ المدفوع."), date = readDate(b.date);
+  const shift = drawerShift(req);
   db.transaction(() => {
     receive(item, qty, total);
-    db.prepare("INSERT INTO purchases(place_id,item_id,item_name,supplier,qty,total,on_date) VALUES(?,?,?,?,?,?,?)").run(item.place_id, item.id, item.name, clean(b.supplier).slice(0, 60), qty, total, date);
+    db.prepare("INSERT INTO purchases(place_id,item_id,item_name,supplier,qty,total,on_date,shift_id) VALUES(?,?,?,?,?,?,?,?)").run(item.place_id, item.id, item.name, clean(b.supplier).slice(0, 60), qty, total, date, shift);
   })();
   res.status(201).json({ success: true });
 }));

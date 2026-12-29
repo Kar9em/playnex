@@ -11,9 +11,11 @@ const { logoUpload, photoUpload, saveImages, removeFile, UPLOAD_DIR } = require(
 const { sell, takeBack, lowStock } = require("../stock");
 const { addDebt } = require("../debts");
 const { incomeSince } = require("../reports");
+const { staffNamed } = require("../staff");
+const { nameOf, readPaid, openShift } = require("../shifts");
 const { endOwnerSessions } = require("../session-store");
 const u = require("../util");
-const { clean, fail, wrap, limit, owner } = u;
+const { clean, fail, wrap, limit, owner, team } = u;
 
 const MAX_PHOTOS = 8;
 
@@ -22,6 +24,7 @@ router.post("/owner/register", limit("register", 10, 3600000), wrap(async (req, 
   if (name.length < 2 || !["playstation", "cafe"].includes(b.type) || username.length < 3 || !u.validEmail(email) || !u.validPhone(phone) || password.length < 8) {
     fail(400, "أكمل البيانات بشكل صحيح. كلمة المرور 8 أحرف على الأقل.");
   }
+  if (staffNamed(username)) fail(409, "اسم المستخدم أو البريد أو الهاتف مستخدم بالفعل.");
   let id;
   try {
     id = Number(db.prepare("INSERT INTO places(name,type,username,email,phone,password_hash) VALUES(?,?,?,?,?,?)").run(name, b.type, username, email, phone, await bcrypt.hash(password, 12)).lastInsertRowid);
@@ -33,14 +36,24 @@ router.post("/owner/register", limit("register", 10, 3600000), wrap(async (req, 
   res.status(201).json(ownerPlace(id));
 }));
 
+/** The place as the person signed in may see it. Staff also get who they are. */
+function mine(req) {
+  const place = ownerPlace(req.session.placeId), { staffId } = req.session;
+  if (!place || !staffId) return place;
+  const staff = db.prepare("SELECT id,name FROM staff WHERE id=?").get(staffId);
+  if (!staff) return null;
+  const { email: _email, verified_email: _verified, username: _username, ...rest } = place;
+  return { ...rest, staff };
+}
 router.post("/login", wrap(async (req, res) => {
   const identity = clean(req.body.username).toLowerCase(), key = u.loginKey(req, identity);
   u.checkLogin(key);
   const place = db.prepare("SELECT id,password_hash FROM places WHERE lower(username)=? OR lower(email)=? OR phone=?").get(identity, identity, u.normalizePhone(identity));
-  if (!place || !await bcrypt.compare(String(req.body.password || ""), place.password_hash)) { u.loginFailed(key); fail(401, "بيانات الدخول غير صحيحة"); }
+  const staff = place ? null : staffNamed(identity), account = place || staff;
+  if (!account || !await bcrypt.compare(String(req.body.password || ""), account.password_hash)) { u.loginFailed(key); fail(401, "بيانات الدخول غير صحيحة"); }
   u.loginSucceeded(key);
-  await u.signIn(req, { placeId: place.id });
-  res.json(ownerPlace(place.id));
+  await u.signIn(req, staff ? { placeId: staff.place_id, staffId: staff.id } : { placeId: place.id });
+  res.json(mine(req));
 }));
 
 router.post("/owner/forgot", limit("otp", 20, 3600000), wrap(async (req, res) => {
@@ -61,7 +74,7 @@ router.post("/owner/reset", limit("otp-check", 60, 3600000), wrap(async (req, re
   res.json({ success: true, message: "تم تغيير كلمة المرور. سجّل دخولك بيها." });
 }));
 
-router.get("/me", owner, wrap((req, res) => res.json(ownerPlace(req.session.placeId) || fail(401, "سجّل الدخول أولاً"))));
+router.get("/me", team, wrap((req, res) => res.json(mine(req) || fail(401, "سجّل الدخول أولاً"))));
 
 const minuteOfDay = value => {
   if (!clean(value)) return null;
@@ -135,8 +148,8 @@ router.post("/rooms", owner, wrap((req, res) => {
   const id = db.prepare("INSERT INTO rooms(place_id,name,console_type,controllers,hourly_price,multi_price,status) VALUES(?,?,?,?,?,?,?)").run(req.session.placeId, r.name, r.console_type, r.controllers, r.hourly_price, r.multi_price, r.status).lastInsertRowid;
   res.status(201).json(db.prepare(`SELECT ${ROOM_FIELDS} FROM rooms WHERE id=?`).get(id));
 }));
-router.put("/rooms/:id", owner, wrap((req, res) => {
-  const old = ownRoom(req), r = readRoom(req.body, old);
+router.put("/rooms/:id", team, wrap((req, res) => {
+  const old = ownRoom(req), r = readRoom(req.session.staffId ? { status: req.body.status } : req.body, old); // staff only mark a room busy or free
   if (r.status === "available" && openSession(old.id)) fail(409, "الروم فيها جلسة شغالة. انهي الجلسة الأول.");
   db.prepare("UPDATE rooms SET name=?,console_type=?,controllers=?,hourly_price=?,multi_price=?,status=? WHERE id=?").run(r.name, r.console_type, r.controllers, r.hourly_price, r.multi_price, r.status, old.id);
   res.json(db.prepare(`SELECT ${ROOM_FIELDS} FROM rooms WHERE id=?`).get(old.id));
@@ -159,24 +172,25 @@ function bill(session, now = Date.now()) {
 }
 const BOOKING_FIELDS = "id,code,room_id,room_name,customer_name,customer_phone,start_at,end_at,price,mode,note,status";
 /** Everything the daily board shows, in one request that the page repeats. */
-router.get("/owner/board", owner, (req, res) => {
+router.get("/owner/board", team, (req, res) => {
   const place = req.session.placeId, now = Date.now();
   ownerSeen(place);
   const sessions = db.prepare("SELECT s.id,s.room_id,s.booking_id,s.hourly_price,s.mode,s.carried,s.rate_since,s.planned_minutes,s.started_at,b.customer_name FROM play_sessions s LEFT JOIN bookings b ON b.id=s.booking_id WHERE s.place_id=? AND s.ended_at IS NULL").all(place);
+  const shift = openShift(place), staff = Boolean(req.session.staffId);
   res.json({
-    now,
+    now, shift: shift ? { name: shift.name, opened_at: shift.opened_at } : null,
     rooms: db.prepare(`SELECT ${ROOM_FIELDS} FROM rooms WHERE place_id=? ORDER BY id`).all(place).map(room => {
       const session = sessions.find(s => s.room_id === room.id);
       return { ...room, session: session ? { ...session, items: itemsOf(session.id) } : null };
     }),
     bookings: db.prepare(`SELECT ${BOOKING_FIELDS} FROM bookings WHERE place_id=? AND status IN ('pending','confirmed') AND end_at>? ORDER BY start_at LIMIT 200`).all(place, now - DAY),
-    today: incomeSince(place, now, 1), week: incomeSince(place, now, 7), low_stock: lowStock(place),
+    ...(staff ? {} : { today: incomeSince(place, now, 1), week: incomeSince(place, now, 7) }), low_stock: lowStock(place),
     unread: db.prepare("SELECT COUNT(*) AS n FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE c.place_id=? AND m.sender_type='customer' AND m.read_at IS NULL").get(place).n
   });
 });
 router.get("/owner/history", owner, (req, res) => res.json({
   bookings: db.prepare(`SELECT ${BOOKING_FIELDS} FROM bookings WHERE place_id=? AND status NOT IN ('pending','confirmed') ORDER BY start_at DESC LIMIT 50`).all(req.session.placeId),
-  sessions: db.prepare("SELECT id,room_name,started_at,ended_at,time_amount,items_amount,total FROM play_sessions WHERE place_id=? AND ended_at IS NOT NULL ORDER BY ended_at DESC LIMIT 50").all(req.session.placeId)
+  sessions: db.prepare("SELECT id,room_name,started_at,ended_at,time_amount,items_amount,total,by_name FROM play_sessions WHERE place_id=? AND ended_at IS NOT NULL ORDER BY ended_at DESC LIMIT 50").all(req.session.placeId)
 }));
 
 const modeIn = (room, mode) => mode === "multi" && room.multi_price !== null ? "multi" : "single";
@@ -186,7 +200,7 @@ const start = db.transaction((placeId, room, booking, planned, mode) => {
     .run(placeId, room.id, room.name, booking?.id ?? null, rateOf(room, mode), modeIn(room, mode), planned, Date.now());
   db.prepare("UPDATE rooms SET status='occupied' WHERE id=?").run(room.id);
 });
-router.post("/rooms/:id/session", owner, wrap((req, res) => {
+router.post("/rooms/:id/session", team, wrap((req, res) => {
   const room = ownRoom(req), planned = req.body.planned_minutes ? Number(req.body.planned_minutes) : null;
   if (planned !== null && (!Number.isInteger(planned) || planned < 15 || planned > 1440)) fail(400, "مدة الجلسة غير صحيحة.");
   start.immediate(req.session.placeId, room, null, planned, req.body.mode);
@@ -194,19 +208,19 @@ router.post("/rooms/:id/session", owner, wrap((req, res) => {
 }));
 
 const liveSession = req => db.prepare("SELECT * FROM play_sessions WHERE id=? AND place_id=? AND ended_at IS NULL").get(req.params.id, req.session.placeId) || fail(404, "الجلسة غير موجودة أو انتهت.");
-router.get("/sessions/:id/bill", owner, wrap((req, res) => res.json(bill(liveSession(req)))));
+router.get("/sessions/:id/bill", team, wrap((req, res) => res.json(bill(liveSession(req)))));
 /** From now on the session is charged as this room and mode; what was played so far keeps its price. */
 function changeRate(session, room, mode, now = Date.now()) {
   const carried = session.carried + (now - (session.rate_since ?? session.started_at)) / (60 * MINUTE) * session.hourly_price;
   db.prepare("UPDATE play_sessions SET room_id=?,room_name=?,mode=?,hourly_price=?,carried=?,rate_since=? WHERE id=?").run(room.id, room.name, modeIn(room, mode), rateOf(room, mode), carried, now, session.id);
 }
-router.post("/sessions/:id/mode", owner, wrap((req, res) => {
+router.post("/sessions/:id/mode", team, wrap((req, res) => {
   const session = liveSession(req), { mode } = req.body, room = db.prepare("SELECT * FROM rooms WHERE id=?").get(session.room_id);
   if (!["single", "multi"].includes(mode) || (mode === "multi" && room.multi_price === null)) fail(400, "الروم دي ملهاش سعر مالتي.");
   if (mode !== session.mode) changeRate(session, room, mode);
   res.json({ success: true });
 }));
-router.post("/sessions/:id/move", owner, wrap((req, res) => {
+router.post("/sessions/:id/move", team, wrap((req, res) => {
   db.transaction(() => {
     const session = liveSession(req), room = db.prepare("SELECT * FROM rooms WHERE id=? AND place_id=?").get(Number(req.body.room_id), req.session.placeId) || fail(404, "الروم غير موجودة");
     if (room.id === session.room_id || room.status !== "available" || openSession(room.id)) fail(409, "الروم دي مش فاضية. اختار روم تانية.");
@@ -216,14 +230,14 @@ router.post("/sessions/:id/move", owner, wrap((req, res) => {
   }).immediate();
   res.json({ success: true });
 }));
-router.post("/sessions/:id/time", owner, wrap((req, res) => {
+router.post("/sessions/:id/time", team, wrap((req, res) => {
   const session = liveSession(req), add = Number(req.body.minutes);
   if (session.planned_minutes === null) fail(409, "الجلسة وقتها مفتوح أصلاً.");
   if (clean(req.body.minutes) !== "" && (!Number.isInteger(add) || add < 15 || session.planned_minutes + add > 1440)) fail(400, "مدة الجلسة غير صحيحة.");
   db.prepare("UPDATE play_sessions SET planned_minutes=? WHERE id=?").run(clean(req.body.minutes) === "" ? null : session.planned_minutes + add, session.id);
   res.json({ success: true });
 }));
-router.post("/sessions/:id/items", owner, wrap((req, res) => {
+router.post("/sessions/:id/items", team, wrap((req, res) => {
   const session = liveSession(req);
   db.transaction(() => {
     const line = sell(req.session.placeId, req.body);
@@ -231,7 +245,7 @@ router.post("/sessions/:id/items", owner, wrap((req, res) => {
   })();
   res.status(201).json({ success: true });
 }));
-router.delete("/sessions/:id/items/:item", owner, wrap((req, res) => {
+router.delete("/sessions/:id/items/:item", team, wrap((req, res) => {
   const session = liveSession(req);
   db.transaction(() => {
     const line = db.prepare("DELETE FROM session_items WHERE id=? AND session_id=? RETURNING *").get(req.params.item, session.id);
@@ -239,15 +253,16 @@ router.delete("/sessions/:id/items/:item", owner, wrap((req, res) => {
   })();
   res.json({ success: true });
 }));
-router.post("/sessions/:id/end", owner, wrap((req, res) => {
+router.post("/sessions/:id/end", team, wrap((req, res) => {
   const session = liveSession(req), now = Date.now(), due = bill(session, now);
   const total = clean(req.body.total) === "" ? due.total : Number(req.body.total);
   if (!(total >= 0 && total <= 1000000)) fail(400, "المبلغ غير صحيح.");
   const debt = req.body.on_debt ? u.readNumber(req.body.debt, "اكتب المبلغ اللي على الحساب.", { min: 0.01 }) : 0;
+  const paid = readPaid(req.body);
   if (debt > total) fail(400, "اللي على الحساب أكبر من حساب الجلسة.");
   db.transaction(() => {
     if (debt) addDebt(req.session.placeId, { name: req.body.debt_name, phone: req.body.debt_phone, amount: debt, kind: "session", note: session.room_name });
-    db.prepare("UPDATE play_sessions SET ended_at=?,time_amount=?,items_amount=?,total=? WHERE id=?").run(now, due.time_amount, due.items_amount, total, session.id);
+    db.prepare("UPDATE play_sessions SET ended_at=?,time_amount=?,items_amount=?,total=?,debt=?,paid_by=?,by_name=? WHERE id=?").run(now, due.time_amount, due.items_amount, total, debt, paid, nameOf(req), session.id);
     db.prepare("UPDATE rooms SET status='available' WHERE id=?").run(session.room_id);
     if (session.booking_id) db.prepare("UPDATE bookings SET status='completed' WHERE id=?").run(session.booking_id);
   })();
@@ -255,7 +270,7 @@ router.post("/sessions/:id/end", owner, wrap((req, res) => {
 }));
 
 const NEXT = { confirm: ["pending", "confirmed"], reject: ["pending", "rejected"], cancel: ["confirmed", "cancelled"], complete: ["confirmed", "completed"], no_show: ["confirmed", "no_show"] };
-router.post("/owner/bookings/:id/:action", owner, wrap((req, res) => {
+router.post("/owner/bookings/:id/:action", team, wrap((req, res) => {
   const { action } = req.params, now = Date.now();
   const booking = db.prepare("SELECT * FROM bookings WHERE id=? AND place_id=?").get(req.params.id, req.session.placeId) || fail(404, "الحجز غير موجود.");
   const live = db.prepare("SELECT 1 FROM play_sessions WHERE booking_id=? AND ended_at IS NULL").get(booking.id);
@@ -279,7 +294,7 @@ router.post("/owner/bookings/:id/:action", owner, wrap((req, res) => {
   res.json({ success: true });
 }));
 
-router.get("/owner/conversations", owner, (req, res) => res.json(db.prepare(`SELECT c.id,COALESCE(NULLIF(cu.name,''),cu.contact) AS customer_name,
+router.get("/owner/conversations", team, (req, res) => res.json(db.prepare(`SELECT c.id,COALESCE(NULLIF(cu.name,''),cu.contact) AS customer_name,
   (SELECT body FROM messages WHERE conversation_id=c.id ORDER BY id DESC LIMIT 1) AS last_message,
   (SELECT COUNT(*) FROM messages WHERE conversation_id=c.id AND sender_type='customer' AND read_at IS NULL) AS unread
   FROM conversations c JOIN customers cu ON cu.id=c.customer_id WHERE c.place_id=?

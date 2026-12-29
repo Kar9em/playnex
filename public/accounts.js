@@ -13,12 +13,15 @@ const tableHtml = (rows, columns, empty) => rows.length ? `<div class="scroll"><
   <tbody>${rows.map(row => `<tr>${columns.map(([, cell, numeric]) => `<td${numeric ? ' class="end num"' : ""}>${cell(row)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>` : `<p class="muted">${empty}</p>`;
 const sumLine = (label, value, strong) => `<div class="row between">${strong ? `<strong>${label}</strong><strong class="num">${money(value)}</strong>` : `<span>${label}</span><span class="num">${money(value)}</span>`}</div>`;
 
+const paidField = { name: "paid_by", label: "الدفع", wide: true, options: [["cash", "كاش"], ["transfer", "تحويل (محفظة أو إنستاباي أو فيزا)"]] };
 const DEBT_MOVES = { session: "جلسة", sale: "بيع", manual: "اتكتب بإيدك", payment: "دفع" };
 
-/** page: { tab, paint(html), now(), current(), menu(), refreshMenu(), reload() } */
+/** page: { paint(html), now(), staff, current(), shift(), menu(), refreshMenu(), reload(), redraw() } */
 function accountPages(page) {
   const today = () => isoDay(page.now() - 6 * 3600000);
   const dateField = () => ({ name: "date", label: "التاريخ", type: "date", value: today(), attrs: { max: today() } });
+  // Money that went through the open shift's drawer changes what should be in it at closing.
+  const drawerField = label => page.shift() ? [{ name: "drawer", label, type: "checkbox", value: true }] : [];
   const left = item => item.stock === null ? "من غير رصيد" : `${amount(item.stock)}${item.unit ? " " + esc(item.unit) : ""}`;
 
   /** Paying later: a checkbox that opens who owes it. partly: some of the amount may be paid now. */
@@ -58,7 +61,7 @@ function accountPages(page) {
         $("[name=name]", dialog).oninput = () => { picked = null; mark(); };
         if (debt) debtSetup(dialog);
       },
-      fields: [{ name: "name", label: "الطلب", wide: true, attrs: { maxlength: 60, placeholder: "شاي" } }, { name: "price", label: "سعر الواحد", type: "number", attrs: { min: 0, step: "any" } }, { name: "qty", label: "العدد", type: "number", value: 1, attrs: { min: 1, max: 100 } }, ...(debt ? debtFields() : [])],
+      fields: [{ name: "name", label: "الطلب", wide: true, attrs: { maxlength: 60, placeholder: "شاي" } }, { name: "price", label: "سعر الواحد", type: "number", attrs: { min: 0, step: "any" } }, { name: "qty", label: "العدد", type: "number", value: 1, attrs: { min: 1, max: 100 } }, ...(debt ? [paidField, ...debtFields()] : [])],
       onSubmit: async values => { await api("POST", url, picked ? { ...values, item_id: picked.id } : values); await page.refreshMenu(); await page.reload(); if (page.current() === "money") await drawMoney(); toast("اتسجل."); }
     });
   }
@@ -99,29 +102,32 @@ function accountPages(page) {
     openForm({
       title: "تسجيل شراء", submit: "سجّل الشراء",
       fields: [{ name: "item_id", label: "الصنف", wide: true, value: item?.id, options: items.map(i => [i.id, i.unit ? `${i.name} (${i.unit})` : i.name]) }, { name: "qty", label: "الكمية", type: "number", attrs: { min: 0.001, step: "any" } }, { name: "total", label: "المبلغ كله (جنيه)", type: "number", attrs: { min: 0, step: "any" } },
-        { name: "supplier", label: "المورّد (اختياري)", required: false, attrs: { maxlength: 60 } }, dateField()],
+        { name: "supplier", label: "المورّد (اختياري)", required: false, attrs: { maxlength: 60 } }, dateField(), ...drawerField("اتدفع من درج الوردية")],
       onSubmit: async values => { await api("POST", "/api/owner/purchases", values); await page.refreshMenu(); await page.reload(); await (page.current() === "money" ? drawMoney() : drawStock()); toast("الشراء اتسجل والرصيد زاد."); }
     });
   }
 
   /* Money */
+  function debtsHtml(debts) {
+    const owing = debts.people.filter(p => p.balance > 0), settled = debts.people.filter(p => p.balance <= 0);
+    const debtor = p => `<div class="row between" data-debt="${p.id}"><div><strong>${esc(p.name)}</strong>${p.phone ? ` <a class="ltr small" href="tel:${esc(p.phone)}">${esc(p.phone)}</a>` : ""}<p class="muted small">آخر حركة ${dayAndTime(p.last_at)}</p></div>
+      <div class="row"><strong class="num">${money(p.balance)}</strong>${p.balance > 0 ? `<button class="btn slim" data-pay="${p.id}" data-balance="${p.balance}" data-title="${esc(p.name)}">دفع</button>` : ""}${page.staff ? "" : `<button class="btn ghost slim" data-debt-moves="${p.id}" data-title="${esc(p.name)}">التفاصيل</button>`}</div></div>`;
+    return `<section class="panel stack"><div class="row between"><h2>الشكك${owing.length ? `: <span class="num">${money(debts.total)}</span>` : ""}</h2>${page.staff ? "" : `<button class="btn slim" data-add-debt>+ حساب قديم</button>`}</div>
+      <p class="muted small">علّم «هيدفع بعدين» وانت بتنهي الجلسة أو بتسجل بيع، والحساب بيتكتب هنا لوحده.</p>
+      <div class="lines">${owing.map(debtor).join("") || `<p class="muted">محدش عليه فلوس.</p>`}</div>${settled.length && !page.staff ? `<details><summary>خلصوا اللي عليهم (${settled.length})</summary><div class="lines">${settled.map(debtor).join("")}</div></details>` : ""}</section>`;
+  }
   async function drawMoney() {
     const [entries, purchases, sales, debts] = await Promise.all([api("GET", "/api/owner/entries"), api("GET", "/api/owner/purchases"), api("GET", "/api/owner/sales"), api("GET", "/api/owner/debts")]);
     if (page.current() !== "money") return;
     const row = (title, detail, value, kind, id) => `<div class="row between"><div><strong>${title}</strong><p class="muted small">${detail}</p></div><span class="num">${money(value)} <button class="link" data-undo="${kind}" data-id="${id}" data-title="${title}">حذف</button></span></div>`;
     const entry = e => row(esc(e.category), `${showDay(e.on_date)}${e.note ? `، ${esc(e.note)}` : ""}`, e.amount, "entries", e.id);
     const panel = (title, button, rows, empty) => `<section class="panel stack"><div class="row between"><h2>${title}</h2>${button}</div><div class="lines">${rows.join("") || `<p class="muted">${empty}</p>`}</div></section>`;
-    const owing = debts.people.filter(p => p.balance > 0), settled = debts.people.filter(p => p.balance <= 0);
-    const debtor = p => `<div class="row between" data-debt="${p.id}"><div><strong>${esc(p.name)}</strong>${p.phone ? ` <a class="ltr small" href="tel:${esc(p.phone)}">${esc(p.phone)}</a>` : ""}<p class="muted small">آخر حركة ${dayAndTime(p.last_at)}</p></div>
-      <div class="row"><strong class="num">${money(p.balance)}</strong>${p.balance > 0 ? `<button class="btn slim" data-pay="${p.id}" data-balance="${p.balance}" data-title="${esc(p.name)}">دفع</button>` : ""}<button class="btn ghost slim" data-debt-moves="${p.id}" data-title="${esc(p.name)}">التفاصيل</button></div></div>`;
-    page.paint(`<section class="panel stack"><div class="row between"><h2>الشكك${owing.length ? `: <span class="num">${money(debts.total)}</span>` : ""}</h2><button class="btn slim" data-add-debt>+ حساب قديم</button></div>
-      <p class="muted small">علّم «هيدفع بعدين» وانت بتنهي الجلسة أو بتسجل بيع، والحساب بيتكتب هنا لوحده.</p>
-      <div class="lines">${owing.map(debtor).join("") || `<p class="muted">محدش عليه فلوس.</p>`}</div>${settled.length ? `<details><summary>خلصوا اللي عليهم (${settled.length})</summary><div class="lines">${settled.map(debtor).join("")}</div></details>` : ""}</section>
+    page.paint(`${debtsHtml(debts)}
       <p class="muted small">حساب الجلسات بيدخل في الإيراد لوحده، فمتسجلوش هنا تاني. القوايم دي فيها آخر 50 عملية. الكل بيتحسب في «التقارير»، وتفاصيله بتنزل في ملف Excel.</p><div class="halves">
       ${panel("المصروفات", `<button class="btn slim" data-add-entry="expense">+ مصروف</button>`, entries.expense.map(entry), "سجّل الإيجار والكهرباء والمرتبات.")}
       ${panel("المشتريات", `<button class="btn slim" data-buy>+ شراء</button>`, purchases.map(p => row(esc(p.item_name), `${amount(p.qty)}، ${showDay(p.on_date)}${p.supplier ? `، ${esc(p.supplier)}` : ""}`, p.total, "purchases", p.id)), "مشتريات البوفيه بتزوّد المخزون لوحدها.")}
       ${panel("إيرادات أخرى", `<button class="btn slim" data-add-entry="income">+ إيراد</button>`, entries.income.map(entry), "زي اشتراكات البطولات والكروت.")}
-      ${panel("بيع من غير جلسة", `<button class="btn slim" data-counter>+ بيع</button>`, sales.map(s => row(esc(s.name), `${s.qty} × ${money(s.price)}، ${dayAndTime(s.sold_at)}`, s.price * s.qty, "sales", s.id)), "لحد اشترى من البوفيه من غير ما يلعب.")}</div>`);
+      ${panel("بيع من غير جلسة", `<button class="btn slim" data-counter>+ بيع</button>`, sales.map(s => row(esc(s.name), `${s.qty} × ${money(s.price)}، ${dayAndTime(s.sold_at)}${s.by_name ? `، ${esc(s.by_name)}` : ""}`, s.price * s.qty, "sales", s.id)), "لحد اشترى من البوفيه من غير ما يلعب.")}</div>`);
     drawMoney.categories = entries.categories;
   }
 
@@ -177,8 +183,8 @@ function accountPages(page) {
     });
     else if (d.pay) openForm({
       title: `${d.title} بيدفع`, text: `عليه ${money(d.balance)}. لو دفع جزء، عدّل المبلغ.`, submit: "سجّل الدفع", draft: false,
-      fields: [{ name: "amount", label: "دفع كام؟ (جنيه)", type: "number", wide: true, value: d.balance, attrs: { min: 0.01, max: d.balance, step: "any" } }],
-      onSubmit: async values => { const { left } = await api("POST", `/api/owner/debts/${d.pay}/pay`, values); await drawMoney(); toast(left ? `اتسجل. باقي عليه ${money(left)}.` : "اتسجل، وخلّص اللي عليه."); }
+      fields: [{ name: "amount", label: "دفع كام؟ (جنيه)", type: "number", wide: true, value: d.balance, attrs: { min: 0.01, max: d.balance, step: "any" } }, paidField],
+      onSubmit: async values => { const { left } = await api("POST", `/api/owner/debts/${d.pay}/pay`, values); await page.redraw(); toast(left ? `اتسجل. باقي عليه ${money(left)}.` : "اتسجل، وخلّص اللي عليه."); }
     });
     else if (d.debtMoves) run(button, async () => {
       const moves = await api("GET", `/api/owner/debts/${d.debtMoves}`);
@@ -211,7 +217,7 @@ function accountPages(page) {
     });
     else if (d.addEntry) openForm({
       title: d.addEntry === "expense" ? "مصروف جديد" : "إيراد جديد",
-      fields: [{ name: "category", label: "النوع", options: drawMoney.categories[d.addEntry].map(c => [c, c]) }, { name: "amount", label: "المبلغ (جنيه)", type: "number", attrs: { min: 0.01, step: "any" } }, dateField(), { name: "note", label: "ملاحظة (اختياري)", required: false, attrs: { maxlength: 120 } }],
+      fields: [{ name: "category", label: "النوع", options: drawMoney.categories[d.addEntry].map(c => [c, c]) }, { name: "amount", label: "المبلغ (جنيه)", type: "number", attrs: { min: 0.01, step: "any" } }, dateField(), { name: "note", label: "ملاحظة (اختياري)", required: false, attrs: { maxlength: 120 } }, ...drawerField(d.addEntry === "expense" ? "اتدفع من درج الوردية" : "اتحط في درج الوردية")],
       onSubmit: async values => { await api("POST", "/api/owner/entries", { ...values, kind: d.addEntry }); await drawMoney(); toast("اتسجل."); }
     });
     else if (d.undo) openForm({
@@ -223,5 +229,5 @@ function accountPages(page) {
     else return false;
     return true;
   }
-  return { drawStock, drawMoney, drawReports, orderForm, debtFields, debtSetup, click };
+  return { drawStock, drawMoney, drawReports, debtsHtml, orderForm, debtFields, debtSetup, click };
 }

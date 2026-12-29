@@ -5,11 +5,13 @@ function rememberTab(key) { dashboardTab = key; visit.set("tab", key); }
 async function dashboardPage(view) {
   document.title = "لوحة التحكم | Pausa";
   let place = await api("GET", "/api/me"), board = await api("GET", "/api/owner/board"), clockGap = board.now - Date.now(), menu = await api("GET", "/api/owner/menu");
-  const tabs = [["today", "النهارده"], ["bookings", "الحجوزات"], ["chats", "الرسايل"], ["stock", "البوفيه والمخزون"], ["money", "الحسابات"], ["reports", "التقارير"], ["events", "البطولات"], ["history", "السجل"], ["place", "بيانات المكان"], ["verify", "التوثيق"]];
+  const staff = Boolean(place.staff);
+  const tabs = staff ? [["today", "النهارده"], ["bookings", "الحجوزات"], ["chats", "الرسايل"], ["shift", "الوردية"]] : [["today", "النهارده"], ["bookings", "الحجوزات"], ["chats", "الرسايل"], ["shift", "الوردية"], ["stock", "البوفيه والمخزون"], ["money", "الحسابات"], ["reports", "التقارير"], ["events", "البطولات"], ["history", "السجل"], ["staff", "الموظفين"], ["place", "بيانات المكان"], ["verify", "التوثيق"]];
   view.innerHTML = `<div class="stack"><div class="row between"><div class="who" id="who"></div><span id="verification"></span></div><div class="tabs" role="tablist" id="tabs"></div><div id="tab" class="stack"></div></div>`;
   const tab = $("#tab"), pending = () => board.bookings.filter(b => b.status === "pending" && b.start_at > board.now);
   const now = () => Date.now() + clockGap;
-  const accounts = accountPages({ paint, now, current: () => dashboardTab, menu: () => menu, refreshMenu: async () => { menu = await api("GET", "/api/owner/menu"); }, reload: () => reload() });
+  const page = { paint, now, staff, current: () => dashboardTab, shift: () => board.shift, menu: () => menu, refreshMenu: async () => { menu = await api("GET", "/api/owner/menu"); }, reload: () => reload(), redraw: () => draw[dashboardTab]() };
+  const accounts = accountPages(page), team = teamPages(page, accounts);
 
   // The first drawing of a tab fills it, and later ones change only what is new in it.
   let painted = false;
@@ -18,7 +20,7 @@ async function dashboardPage(view) {
     painted = true;
   }
   function drawHead() {
-    $("#who").innerHTML = `${logoHtml(place)}<h1>${esc(place.name)}</h1>`;
+    $("#who").innerHTML = `${logoHtml(place)}<div><h1>${esc(place.name)}</h1>${staff ? `<p class="muted small">داخل باسم ${esc(place.staff.name)}</p>` : ""}</div>`;
     $("#verification").innerHTML = place.suspended ? `<span class="badge rejected">الإدارة وقفت ظهور المكان. تواصل معاها.</span>` : `<span class="badge ${place.verification || ""}">${VERIFY[place.verification] || "لسه مش ظاهر للعملاء"}</span>`;
     const counts = { bookings: pending().length, chats: board.unread, stock: board.low_stock };
     morph($("#tabs"), tabs.map(([key, label]) => `<button class="chip" role="tab" data-tab="${key}" aria-selected="${dashboardTab === key}">${label}${counts[key] ? `<span class="count">${counts[key]}</span>` : ""}</button>`).join(""));
@@ -87,9 +89,9 @@ async function dashboardPage(view) {
   }
   function drawToday() {
     const steps = [[place.logo, "اللوجو"], [place.open_minute !== null, "مواعيد الفتح والقفل"], [place.governorate, "المحافظة"], [board.rooms.length, "روم واحدة على الأقل"], [place.verification, "طلب التوثيق"]];
-    paint(`${place.verification === "approved" ? "" : `<section class="panel stack"><h2>عشان مكانك يظهر للعملاء</h2><ul class="steps">${steps.map(([done, label]) => `<li class="${done ? "done" : ""}">${label}</li>`).join("")}</ul></section>`}
-      <div class="totals"><div><p class="muted small">إيراد النهارده</p><p class="price num">${money(board.today.total)}</p></div><div><p class="muted small">جلسات النهارده</p><p class="price num">${board.today.count}</p></div><div><p class="muted small">منها طلبات</p><p class="price num">${money(board.today.items)}</p></div><div><p class="muted small">آخر 7 أيام</p><p class="price num">${money(board.week.total)}</p></div></div>
-      <div><button class="btn ghost slim" data-counter>+ بيع من غير جلسة</button></div><div class="board">${board.rooms.map(roomCard).join("")}</div>${board.rooms.length ? `<p class="muted small">يوم الحساب بيبدأ 6 الصبح، عشان سهرة الليل تفضل في نفس اليوم. <button class="link" data-sound>${sound ? "اقفل صوت التنبيهات" : "شغّل صوت التنبيهات"}</button></p>` : `<div class="empty">ضيف أول روم من «بيانات المكان».</div>`}`);
+    paint(`${staff || place.verification === "approved" ? "" : `<section class="panel stack"><h2>عشان مكانك يظهر للعملاء</h2><ul class="steps">${steps.map(([done, label]) => `<li class="${done ? "done" : ""}">${label}</li>`).join("")}</ul></section>`}
+      ${staff ? "" : `<div class="totals"><div><p class="muted small">إيراد النهارده</p><p class="price num">${money(board.today.total)}</p></div><div><p class="muted small">جلسات النهارده</p><p class="price num">${board.today.count}</p></div><div><p class="muted small">منها طلبات</p><p class="price num">${money(board.today.items)}</p></div><div><p class="muted small">آخر 7 أيام</p><p class="price num">${money(board.week.total)}</p></div></div>`}
+      <div class="row"><button class="btn ghost slim" data-counter>+ بيع من غير جلسة</button>${board.shift ? `<span class="muted small">الوردية مفتوحة باسم ${esc(board.shift.name)} من ${clock(board.shift.opened_at)}</span>` : `<button class="btn ${staff ? "" : "ghost"} slim" data-open-shift>افتح وردية</button>`}</div><div class="board">${board.rooms.map(roomCard).join("")}</div>${board.rooms.length ? `<p class="muted small">يوم الحساب بيبدأ 6 الصبح، عشان سهرة الليل تفضل في نفس اليوم. <button class="link" data-sound>${sound ? "اقفل صوت التنبيهات" : "شغّل صوت التنبيهات"}</button></p>` : `<div class="empty">ضيف أول روم من «بيانات المكان».</div>`}`);
     tick();
   }
 
@@ -115,7 +117,7 @@ async function dashboardPage(view) {
   async function drawHistory() {
     const { sessions, bookings } = await api("GET", "/api/owner/history");
     if (dashboardTab !== "history") return;
-    paint(`<div class="split"><section class="panel stack"><div class="row between"><h2>آخر الجلسات</h2><a class="btn ghost slim" href="/api/owner/export.csv" download>تنزيل لـ Excel</a></div><div class="lines">${sessions.map(s => `<div class="row between"><div><strong>${esc(s.room_name)}</strong><p class="muted small">${dayAndTime(s.started_at)} لحد ${clock(s.ended_at)}</p></div><strong class="num">${money(s.total)}</strong></div>`).join("") || `<p class="muted">لسه مفيش جلسات.</p>`}</div></section>
+    paint(`<div class="split"><section class="panel stack"><div class="row between"><h2>آخر الجلسات</h2><a class="btn ghost slim" href="/api/owner/export.csv" download>تنزيل لـ Excel</a></div><div class="lines">${sessions.map(s => `<div class="row between"><div><strong>${esc(s.room_name)}</strong><p class="muted small">${dayAndTime(s.started_at)} لحد ${clock(s.ended_at)}${s.by_name ? `، حاسبها ${esc(s.by_name)}` : ""}</p></div><strong class="num">${money(s.total)}</strong></div>`).join("") || `<p class="muted">لسه مفيش جلسات.</p>`}</div></section>
       <section class="panel stack"><h2>حجوزات سابقة</h2><div class="lines">${bookings.map(b => `<div class="row between"><div><strong>${esc(b.customer_name)}</strong><p class="muted small">${esc(b.room_name)}، ${dayAndTime(b.start_at)}</p></div><span class="badge ${b.status}">${b.status === "no_show" ? "ما حضرش" : BOOKING[b.status]}</span></div>`).join("") || `<p class="muted">لسه مفيش حجوزات سابقة.</p>`}</div></section></div>`);
   }
 
@@ -220,8 +222,9 @@ async function dashboardPage(view) {
     };
   }
 
-  const draw = { today: drawToday, bookings: drawBookings, chats: drawChats, stock: accounts.drawStock, money: accounts.drawMoney, reports: accounts.drawReports, events: drawEvents, history: drawHistory, place: drawPlace, verify: drawVerify };
+  const draw = { today: drawToday, bookings: drawBookings, chats: drawChats, shift: team.drawShift, staff: team.drawStaff, stock: accounts.drawStock, money: accounts.drawMoney, reports: accounts.drawReports, events: drawEvents, history: drawHistory, place: drawPlace, verify: drawVerify };
   async function show(key) {
+    if (!tabs.some(([known]) => known === key)) key = "today";
     rememberTab(key);
     drawHead();
     $("#tabs [aria-selected=true]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -246,7 +249,7 @@ async function dashboardPage(view) {
     if (!button) return;
     const room = board.rooms.find(r => r.id === Number(hit("[data-room]")?.dataset.room)), d = button.dataset;
     if (d.tab) return run(null, () => show(d.tab));
-    if (accounts.click(button)) return;
+    if (accounts.click(button) || team.click(button)) return;
     if (d.chat) return openChat(Number(d.chat), "owner", d.title, () => { drawChats().catch(() => {}); reload().catch(() => {}); });
     if (d.act) {
       const id = hit("[data-booking]").dataset.booking, go = () => act(button, "POST", `/api/owner/bookings/${id}/${d.act}`);
@@ -292,7 +295,7 @@ async function dashboardPage(view) {
       openForm({
         title: `حساب ${room.name}`, submit: "إنهاء الجلسة", draft: false,
         html: `<div class="lines"><div class="row between"><span>وقت اللعب، ${bill.minutes} دقيقة</span><span class="num">${money(bill.time_amount)}</span></div><div class="row between"><span>الطلبات</span><span class="num">${money(bill.items_amount)}</span></div></div>`,
-        fields: [{ name: "total", label: "حساب الجلسة (عدّله لو فيه خصم)", type: "number", wide: true, value: bill.total, attrs: { min: 0, step: "any" } }, ...accounts.debtFields(true)],
+        fields: [{ name: "total", label: "حساب الجلسة (عدّله لو فيه خصم)", type: "number", wide: true, value: bill.total, attrs: { min: 0, step: "any" } }, paidField, ...accounts.debtFields(true)],
         after: dialog => accounts.debtSetup(dialog),
         onSubmit: async values => { await api("POST", `/api/sessions/${room.session.id}/end`, values); await reload(); toast(`${room.name} بقت فاضية.${values.on_debt ? " والحساب اتكتب في «الشكك»." : ""}`); }
       });

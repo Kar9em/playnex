@@ -26,5 +26,6 @@ class SqliteStore extends session.Store {
 
 const purgeExpired = () => db.prepare("DELETE FROM web_sessions WHERE expires_at<?").run(Date.now());
 const endOwnerSessions = placeId => db.prepare("DELETE FROM web_sessions WHERE json_extract(sess,'$.placeId')=?").run(placeId);
+const endStaffSessions = staffId => db.prepare("DELETE FROM web_sessions WHERE json_extract(sess,'$.staffId')=?").run(staffId);
 
-module.exports = { SqliteStore, MAX_AGE, purgeExpired, endOwnerSessions };
+module.exports = { SqliteStore, MAX_AGE, purgeExpired, endOwnerSessions, endStaffSessions };

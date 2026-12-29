@@ -542,6 +542,71 @@ test("each visitor hears the news of a version that is meant for them", async ()
   } finally { RELEASES.splice(0, RELEASES.length, ...real); }
 });
 
+test("staff work the floor without seeing profit, and a shift says what is missing from the drawer", async () => {
+  const shop = client(), sara = client(), omar = client(), today = time.businessDate();
+  ok(await shop("POST", "/api/owner/register", { name: "Team", type: "cafe", username: "team", email: "team@example.com", phone: "01000000041", password: "password-t" }), 201);
+  const hire = body => shop("POST", "/api/owner/staff", { name: "سارة", username: "Sara.t", password: "password-1", ...body });
+  for (const [bad, status] of [[{ username: "0100000" }, 400], [{ password: "short" }, 400], [{ username: "team" }, 409], [{ username: "arena" }, 409]]) assert.equal((await hire(bad)).status, status);
+  ok(await hire({}), 201);
+  ok(await hire({ name: "عمر", username: "omar.t" }), 201);
+  assert.equal((await hire({})).status, 409);
+  assert.equal((await client()("POST", "/api/owner/register", { name: "Copy", type: "cafe", username: "sara.t", email: "copy2@example.com", phone: "01000000042", password: "password-9" })).status, 409, "a staff name can't be taken over");
+  const table = ok(await shop("POST", "/api/rooms", { name: "ترابيزة", hourly_price: 60 }), 201);
+  ok(await shop("POST", "/api/owner/menu", { name: "شاي", price: 10, cost: 3 }), 201);
+
+  const me = ok(await sara("POST", "/api/login", { username: "SARA.T", password: "password-1" }));
+  ok(await omar("POST", "/api/login", { username: "omar.t", password: "password-1" }));
+  assert.deepEqual([me.staff.name, me.email, me.username, me.password_hash], ["سارة", undefined, undefined, undefined]);
+  const board = ok(await sara("GET", "/api/owner/board"));
+  assert.deepEqual([board.today, board.week, board.shift, ok(await sara("GET", "/api/owner/menu"))[0].cost], [undefined, undefined, null, undefined]);
+  for (const [method, url] of [["GET", `/api/owner/reports?from=${today}&to=${today}`], ["GET", "/api/owner/entries"], ["GET", "/api/owner/sales"], ["GET", "/api/owner/history"], ["GET", "/api/owner/export.csv"], ["GET", "/api/owner/staff"], ["POST", "/api/owner/staff"], ["PUT", "/api/place"],
+    ["POST", "/api/rooms"], ["DELETE", `/api/rooms/${table.id}`], ["POST", "/api/owner/menu"], ["POST", "/api/owner/purchases"], ["POST", "/api/owner/shift/move"], ["PUT", "/api/owner/offer"], ["POST", "/api/business/request-email-code"], ["DELETE", "/api/owner/sales/1"]]) assert.equal((await sara(method, url, method === "GET" ? undefined : {})).status, 403, url);
+  ok(await sara("PUT", `/api/rooms/${table.id}`, { hourly_price: 1, status: "occupied" }));
+  assert.deepEqual(ok(await shop("GET", "/api/me")).rooms.map(r => [r.hourly_price, r.status]), [[60, "occupied"]], "marks it busy, can't reprice it");
+
+  assert.equal((await sara("POST", "/api/owner/entries", { kind: "expense", category: "أخرى", amount: 5 })).status, 403, "no shift yet");
+  ok(await sara("POST", "/api/owner/shift/open", { opening: 200 }), 201);
+  assert.equal((await omar("POST", "/api/owner/shift/open", { opening: 0 })).status, 409);
+  await new Promise(done => setTimeout(done, 5));
+  const play = async body => {
+    ok(await sara("POST", `/api/rooms/${table.id}/session`, {}), 201);
+    const { id } = ok(await sara("GET", "/api/owner/board")).rooms[0].session;
+    return ok(await sara("POST", `/api/sessions/${id}/end`, body));
+  };
+  await play({ total: 100, on_debt: true, debt: 30, debt_name: "علي" });
+  await play({ total: 50, paid_by: "transfer" });
+  ok(await sara("POST", "/api/owner/sales", { name: "شاي", price: 10, qty: 2 }), 201);
+  assert.equal((await sara("POST", "/api/owner/sales", { name: "شاي", price: 10, qty: 2, paid_by: "gold" })).status, 400);
+  const [ali] = ok(await sara("GET", "/api/owner/debts")).people;
+  ok(await sara("POST", `/api/owner/debts/${ali.id}/pay`, { amount: 10 }), 201);
+  assert.equal((await sara("POST", "/api/owner/entries", { kind: "income", category: "أخرى", amount: 5 })).status, 403);
+  ok(await sara("POST", "/api/owner/entries", { kind: "expense", category: "نظافة", amount: 15 }), 201);
+  ok(await shop("POST", "/api/owner/entries", { kind: "expense", category: "إيجار", amount: 1000 }), 201);
+  ok(await shop("POST", "/api/owner/entries", { kind: "expense", category: "أخرى", amount: 5, drawer: true }), 201);
+  ok(await shop("POST", "/api/owner/shift/move", { way: "out", amount: 50 }), 201);
+  // 200 + 70 + 20 + 10 - 15 - 5 - 50
+  const seen = ok(await shop("GET", "/api/owner/shift")).open.summary;
+  assert.deepEqual([seen.expected, seen.sessions_cash, seen.transfer, seen.debt, seen.expenses, seen.moved], [230, 70, 50, 30, 20, -50]);
+  assert.equal(ok(await sara("GET", "/api/owner/shift")).open.summary, null, "staff count without knowing the answer");
+  assert.equal((await omar("POST", "/api/owner/shift/close", { counted: 1 })).status, 403);
+  assert.deepEqual(ok(await sara("POST", "/api/owner/shift/close", { counted: 220 })), { expected: 230, counted: 220, difference: -10 });
+  assert.equal((await sara("POST", "/api/owner/shift/close", { counted: 220 })).status, 409);
+  const [closed] = ok(await shop("GET", "/api/owner/shift")).closed;
+  assert.deepEqual([closed.name, closed.difference, closed.summary.expected], ["سارة", -10, 230]);
+  assert.equal(ok(await omar("GET", "/api/owner/shift")).closed.length, 0, "not someone else's shifts");
+  assert.equal(ok(await shop("GET", "/api/owner/history")).sessions[0].by_name, "سارة");
+
+  // The site's own sign-ins: a staff session never turns into the owner's, and ends with the account.
+  ok(await sara("POST", "/api/admin/login", { email: "admin@example.com", password: "admin-test-pass" }));
+  assert.equal((await sara("GET", "/api/owner/staff")).status, 403, "still staff beside the admin page");
+  const [first, second] = ok(await shop("GET", "/api/owner/staff"));
+  ok(await shop("PUT", `/api/owner/staff/${second.id}`, { name: "عمر", username: "omar.t", password: "password-2" }));
+  assert.equal((await omar("GET", "/api/me")).status, 401);
+  assert.equal((await owner("DELETE", `/api/owner/staff/${first.id}`)).status, 404, "another place's staff");
+  ok(await shop("DELETE", `/api/owner/staff/${first.id}`));
+  assert.equal((await sara("GET", "/api/me")).status, 401);
+});
+
 test("admin can hide and delete a place", async () => {
   ok(await admin("PUT", `/api/admin/places/${placeId}`, { suspended: true }));
   assert.equal((await stranger("GET", `/api/places/${placeId}`)).status, 404);

@@ -52,6 +52,7 @@ for (let day = 0; day < 20; day++) for (let n = 0; n < 2 + day % 3; n++) {
 for (const [kind, category, amount, note, days] of [["expense", "إيجار", 3000, "", 15], ["expense", "كهرباء", 450, "", 6], ["expense", "مرتبات", 800, "وردية الأسبوع", 2], ["income", "اشتراكات بطولات", 400, "بطولة تجريبية", 3]]) entry.run(kind, category, amount, note, addDays(today, -days));
 for (const [id, name, qty, total, days] of [[3, "بيبسي", 48, 576, 9], [4, "شيبسي", 24, 216, 4], [6, "سكر", 5, 160, 4]]) db.prepare("INSERT INTO purchases(place_id,item_id,item_name,supplier,qty,total,on_date) VALUES(1,?,?,'مورّد تجريبي',?,?,?)").run(id, name, qty, total, addDays(today, -days));
 db.prepare("INSERT INTO tournaments(place_id,title,game,starts_at,fee,prize,max_players) VALUES(1,'بطولة تجريبية','لعبة كورة',?,50,'جايزة تجريبية',16)").run(nextHour + 72 * HOUR);
+db.prepare("INSERT INTO staff(place_id,name,username,password_hash,created_at) VALUES(1,'موظف تجريبي','staff',?,?)").run(password, now);
 
-console.log("Demo data only. Password for every account: demo-1234\n  owner: demo   admin: admin@demo.test   customer: customer@demo.test (the code shows on screen)");
+console.log("Demo data only. Password for every account: demo-1234\n  owner: demo   staff: staff   admin: admin@demo.test   customer: customer@demo.test (the code shows on screen)");
 require("../server");

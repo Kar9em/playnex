@@ -149,6 +149,21 @@ CREATE TABLE IF NOT EXISTS debt_moves (
 );
 CREATE INDEX IF NOT EXISTS idx_debt_moves_person ON debt_moves(person_id,id);
 CREATE INDEX IF NOT EXISTS idx_debt_moves_place ON debt_moves(place_id,at);
+CREATE TABLE IF NOT EXISTS staff (
+ id INTEGER PRIMARY KEY, place_id INTEGER NOT NULL, name TEXT NOT NULL, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, created_at INTEGER NOT NULL,
+ FOREIGN KEY(place_id) REFERENCES places(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS shifts (
+ id INTEGER PRIMARY KEY, place_id INTEGER NOT NULL, staff_id INTEGER, name TEXT NOT NULL, opened_at INTEGER NOT NULL, opening REAL NOT NULL,
+ closed_at INTEGER, closed_by TEXT, expected REAL, counted REAL, note TEXT NOT NULL DEFAULT '', summary TEXT,
+ FOREIGN KEY(place_id) REFERENCES places(id) ON DELETE CASCADE,
+ FOREIGN KEY(staff_id) REFERENCES staff(id) ON DELETE SET NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_one_open_shift ON shifts(place_id) WHERE closed_at IS NULL;
+CREATE TABLE IF NOT EXISTS drawer_moves (
+ id INTEGER PRIMARY KEY, shift_id INTEGER NOT NULL, amount REAL NOT NULL, note TEXT NOT NULL DEFAULT '', by_name TEXT NOT NULL, at INTEGER NOT NULL,
+ FOREIGN KEY(shift_id) REFERENCES shifts(id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS stock_counts (
  id INTEGER PRIMARY KEY, place_id INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL,
  FOREIGN KEY(place_id) REFERENCES places(id) ON DELETE CASCADE
@@ -185,6 +200,14 @@ ensureColumn("play_sessions", "carried", "REAL NOT NULL DEFAULT 0");
 ensureColumn("play_sessions", "rate_since", "INTEGER");
 ensureColumn("places", "offer", "TEXT NOT NULL DEFAULT ''");
 ensureColumn("places", "offer_until", "TEXT NOT NULL DEFAULT ''"); // the last business day it shows; empty: until removed
+// What a shift's drawer needs: how it was paid, how much went on the ledger, who did it, and which entries came out of the drawer.
+for (const table of ["play_sessions", "counter_sales", "debt_moves"]) {
+  ensureColumn(table, "paid_by", "TEXT NOT NULL DEFAULT 'cash'");
+  ensureColumn(table, "by_name", "TEXT NOT NULL DEFAULT ''");
+}
+ensureColumn("play_sessions", "debt", "REAL NOT NULL DEFAULT 0");
+ensureColumn("counter_sales", "debt", "REAL NOT NULL DEFAULT 0");
+for (const table of ["cash_entries", "purchases"]) ensureColumn(table, "shift_id", "INTEGER REFERENCES shifts(id) ON DELETE SET NULL");
 ensureColumn("customers", "name", "TEXT DEFAULT ''");
 ensureColumn("customers", "phone", "TEXT DEFAULT ''");
 ensureColumn("admins", "email", "TEXT");
