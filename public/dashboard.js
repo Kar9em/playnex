@@ -6,7 +6,7 @@ async function dashboardPage(view) {
   document.title = "لوحة التحكم | Pausa";
   let place = await api("GET", "/api/me"), board = await api("GET", "/api/owner/board"), clockGap = board.now - Date.now(), menu = await api("GET", "/api/owner/menu");
   const staff = Boolean(place.staff);
-  const tabs = staff ? [["today", "النهارده"], ["bookings", "الحجوزات"], ["chats", "الرسايل"], ["shift", "الوردية"]] : [["today", "النهارده"], ["bookings", "الحجوزات"], ["chats", "الرسايل"], ["shift", "الوردية"], ["stock", "البوفيه والمخزون"], ["qr", "QR الطلبات"], ["perks", "الأسعار والولاء"], ["money", "الحسابات"], ["reports", "التقارير"], ["events", "البطولات"], ["history", "السجل"], ["staff", "الموظفين"], ["place", "بيانات المكان"], ["verify", "التوثيق"]];
+  const tabs = staff ? [["today", "النهارده"], ["bookings", "الحجوزات"], ["chats", "الرسايل"], ["shift", "الوردية"]] : [["today", "النهارده"], ["bookings", "الحجوزات"], ["chats", "الرسايل"], ["shift", "الوردية"], ["stock", "البوفيه والمخزون"], ["qr", "QR الطلبات"], ["screen", "شاشة العرض"], ["perks", "الأسعار والولاء"], ["money", "الحسابات"], ["reports", "التقارير"], ["events", "البطولات"], ["history", "السجل"], ["staff", "الموظفين"], ["place", "بيانات المكان"], ["verify", "التوثيق"]];
   view.innerHTML = `<div class="stack"><div class="row between"><div class="who" id="who"></div><span id="verification"></span></div><div class="tabs" role="tablist" id="tabs"></div><div id="tab" class="stack"></div></div>`;
   const tab = $("#tab"), pending = () => board.bookings.filter(b => b.status === "pending" && b.start_at > board.now);
   const now = () => Date.now() + clockGap;
@@ -105,11 +105,11 @@ async function dashboardPage(view) {
   /* Bookings */
   function bookingRow(b) {
     const started = b.start_at <= now();
-    const live = board.rooms.some(r => r.session?.booking_id === b.id);
-    const buttons = live ? `<span class="badge confirmed">بيلعب دلوقتي</span>` : b.status === "pending" ? (started ? `<span class="badge">الميعاد عدى من غير رد</span>` : `<button class="btn good slim" data-act="confirm">تأكيد</button><button class="btn ghost slim" data-act="reject">رفض</button>`)
+    const live = board.rooms.some(r => r.session?.booking_id === b.id), friends = b.group_id ? board.bookings.filter(x => x.group_id === b.group_id && x.status === b.status).length : 1;
+    const buttons = live ? `<span class="badge confirmed">بيلعب دلوقتي</span>` : b.status === "pending" ? (started ? `<span class="badge">الميعاد عدى من غير رد</span>` : `<button class="btn good slim" data-act="confirm">${friends > 1 ? "تأكيد الكل" : "تأكيد"}</button><button class="btn ghost slim" data-act="reject">${friends > 1 ? "رفض الكل" : "رفض"}</button>`)
       : `${started || b.start_at - now() < 1800000 ? `<button class="btn slim" data-act="start">وصل، ابدأ الجلسة</button>` : ""}${started ? `<button class="btn ghost slim" data-act="complete">تم من غير عدّاد</button><button class="btn ghost slim" data-act="no_show">ما حضرش</button>` : `<button class="btn ghost slim" data-act="cancel">إلغاء</button>`}`;
     const whatsapp = b.status === "confirmed" ? ` <a href="${esc(whatsappLink(b.customer_phone, `أهلاً ${b.customer_name}، حجزك في ${place.name} مؤكد: ${b.room_name}، ${dayAndTime(b.start_at)}. كود الحجز ${b.code}`))}" target="_blank" rel="noopener">واتساب</a>` : "";
-    return `<div class="row between" data-booking="${b.id}"><div><p><strong>${esc(b.customer_name)}</strong> <a class="ltr" href="tel:${esc(b.customer_phone)}">${esc(b.customer_phone)}</a>${whatsapp}</p><p>${esc(b.room_name)}${b.mode === "multi" ? " (مالتي)" : ""}، ${dayAndTime(b.start_at)} لحد ${clock(b.end_at)}</p><p class="muted small">${money(b.price)}، كود <span class="ltr">${esc(b.code)}</span>${b.note ? `، ${esc(b.note)}` : ""}</p></div><div class="row">${buttons}</div></div>`;
+    return `<div class="row between" data-booking="${b.id}"><div><p><strong>${esc(b.customer_name)}</strong> <a class="ltr" href="tel:${esc(b.customer_phone)}">${esc(b.customer_phone)}</a>${whatsapp}</p><p>${esc(b.room_name)}${b.mode === "multi" ? " (مالتي)" : ""}${friends > 1 ? ` <span class="badge">حجز جماعي، ${friends} رومات</span>` : ""}، ${dayAndTime(b.start_at)} لحد ${clock(b.end_at)}</p><p class="muted small">${money(b.price)}، كود <span class="ltr">${esc(b.code)}</span>${b.note ? `، ${esc(b.note)}` : ""}</p></div><div class="row">${buttons}</div></div>`;
   }
   function drawBookings() {
     const waiting = pending(), rest = board.bookings.filter(b => b.status === "confirmed");
@@ -229,7 +229,7 @@ async function dashboardPage(view) {
     };
   }
 
-  const draw = { today: drawToday, bookings: drawBookings, chats: drawChats, qr: qr.drawQr, perks: perks.drawPerks, shift: team.drawShift, staff: team.drawStaff, stock: accounts.drawStock, money: accounts.drawMoney, reports: accounts.drawReports, events: drawEvents, history: drawHistory, place: drawPlace, verify: drawVerify };
+  const draw = { today: drawToday, bookings: drawBookings, chats: drawChats, qr: qr.drawQr, screen: qr.drawScreen, perks: perks.drawPerks, shift: team.drawShift, staff: team.drawStaff, stock: accounts.drawStock, money: accounts.drawMoney, reports: accounts.drawReports, events: drawEvents, history: drawHistory, place: drawPlace, verify: drawVerify };
   async function show(key) {
     if (!tabs.some(([known]) => known === key)) key = "today";
     rememberTab(key);

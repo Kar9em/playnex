@@ -2,6 +2,11 @@
 // Every version in package.json needs an entry here. A version with no items reaches open pages without a message.
 // for: "all", "owner" (people running a place), "staff" (who work for them) or "customer" (also visitors who have not signed in).
 const RELEASES = [
+  { version: "2.17.0", items: [
+    { for: "owner", text: "شاشة عرض للتلفزيون: الرومات الفاضية والأسعار والعروض والبطولات، بتتحدّث لوحدها. افتحها من «شاشة العرض»." },
+    { for: "staff", text: "الحجز الجماعي بيوصل كطلب واحد، وتأكيده بيأكد كل روماته." },
+    { for: "customer", text: "جاي مع شلتك؟ احجز أكتر من روم في نفس الميعاد مرة واحدة." }
+  ] },
   { version: "2.16.0", items: [
     { for: "owner", text: "باقات واشتراكات: بيع ساعات مقدّم أو اشتراك شهري برقم العميل، والجلسات تتخصم منها لوحدها." },
     { for: "owner", text: "كوبونات خصم: اعمل كود بنسبة أو مبلغ، وحدد آخر يوم وعدد المرات." },

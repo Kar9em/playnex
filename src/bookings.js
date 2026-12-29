@@ -8,7 +8,7 @@ const { fail } = require("./util");
 
 const STEP = 30;
 const DAYS_AHEAD = 14;
-const MAX_UPCOMING = 3;
+const MAX_UPCOMING = 3, MAX_ROOMS = 6;
 
 /** A pending request stops holding the room once its start time passes unanswered. */
 const HOLDING = "(status='confirmed' OR (status='pending' AND start_at>@now))";
@@ -50,19 +50,33 @@ function readRequest(place, input) {
   return { hours, room, date: input.date, mode: input.mode === "multi" && room.multi_price !== null ? "multi" : "single" };
 }
 
-const create = db.transaction((place, customerId, input, { name, phone, note, code: coupon }) => {
+/** One room for one guest. Runs inside create. */
+function reserve(place, customerId, input, { name, phone, note, coupon, group }) {
   const { hours, room, date, mode } = readRequest(place, input);
   const now = Date.now(), start = Number(input.start);
   const slot = slots(place, room, date, hours, now).find(s => s.start === start);
   if (!slot) fail(400, "الميعاد ده خارج مواعيد المكان أو عدى خلاص.");
-  if (!slot.free) fail(409, "الميعاد ده اتحجز. اختار ميعاد تاني.");
-  const upcoming = db.prepare(`SELECT COUNT(*) AS n FROM bookings WHERE customer_id=@customerId AND end_at>@now AND ${HOLDING}`).get({ customerId, now }).n;
-  if (upcoming >= MAX_UPCOMING) fail(409, `عندك ${MAX_UPCOMING} حجوزات جاية. الغي واحد منهم أو استنى لما يخلص.`);
+  if (!slot.free) fail(409, group ? `${room.name} اتحجزت في الميعاد ده. شيلها أو اختار ميعاد تاني.` : "الميعاد ده اتحجز. اختار ميعاد تاني.");
   const full = mode === "multi" ? slot.multi : slot.price, used = coupon ? coupons.find(place.id, coupon, localPhone(phone)) : null;
   const code = crypto.randomBytes(4).toString("hex").toUpperCase();
-  const id = db.prepare(`INSERT INTO bookings(code,place_id,room_id,room_name,customer_id,customer_name,customer_phone,start_at,end_at,price,mode,note,created_at,coupon_id,coupon_phone)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, place.id, room.id, room.name, customerId, name, phone, start, start + hours * 60 * MINUTE, used ? full - coupons.off(used, full) : full, mode, note, now, used?.id ?? null, used ? localPhone(phone) : "").lastInsertRowid;
+  const id = db.prepare(`INSERT INTO bookings(code,place_id,room_id,room_name,customer_id,customer_name,customer_phone,start_at,end_at,price,mode,note,created_at,coupon_id,coupon_phone,group_id)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, place.id, room.id, room.name, customerId, name, phone, start, start + hours * 60 * MINUTE, used ? full - coupons.off(used, full) : full, mode, note, now, used?.id ?? null, used ? localPhone(phone) : "", group).lastInsertRowid;
   return db.prepare("SELECT * FROM bookings WHERE id=?").get(id);
+}
+/** Books one room, or with input.also more rooms at the same time: all of them or none. A coupon counts for the first room. */
+const create = db.transaction((place, customerId, input, { code: coupon, ...guest }) => {
+  const now = Date.now(), rooms = [...new Set([input.room, ...(Array.isArray(input.also) ? input.also : [])].map(Number))];
+  if (rooms.length > MAX_ROOMS) fail(400, `أقصى عدد ${MAX_ROOMS} رومات في الحجز.`);
+  const upcoming = db.prepare(`SELECT COUNT(DISTINCT COALESCE(group_id,id)) AS n FROM bookings WHERE customer_id=@customerId AND end_at>@now AND ${HOLDING}`).get({ customerId, now }).n;
+  if (upcoming >= MAX_UPCOMING) fail(409, `عندك ${MAX_UPCOMING} حجوزات جاية. الغي واحد منهم أو استنى لما يخلص.`);
+  const group = rooms.length > 1 ? crypto.randomBytes(6).toString("hex") : null;
+  return rooms.map((room, i) => reserve(place, customerId, { ...input, room }, { ...guest, coupon: i ? "" : coupon, group }));
 });
+/** The other rooms at a chosen time, for a group. */
+function together(place, input) {
+  const { room, date, hours } = readRequest(place, input), start = Number(input.start);
+  return db.prepare("SELECT * FROM rooms WHERE place_id=? AND id<>? ORDER BY id").all(place.id, room.id)
+    .map(r => ({ id: r.id, name: r.name, slot: slots(place, r, date, hours).find(s => s.start === start) })).filter(r => r.slot?.free).map(({ slot, ...r }) => ({ ...r, price: slot.price, multi: slot.multi ?? null }));
+}
 
-module.exports = { busyRanges, HOLDING, DAYS_AHEAD, bookableDays, slots, readRequest, create };
+module.exports = { busyRanges, HOLDING, DAYS_AHEAD, bookableDays, slots, readRequest, create, together };

@@ -5,6 +5,7 @@ const fs = require("fs");
 const path = require("path");
 const db = require("./db");
 const { ROOT } = require("./config");
+const { placeOf } = require("./screen");
 const { version } = require("../package.json");
 
 const MAX_STREAMS = 2000, HEARTBEAT = 25000;
@@ -15,11 +16,11 @@ const publicDir = path.join(ROOT, "public");
 const BUILD = fs.readdirSync(publicDir).filter(name => /\.(js|css|html)$/.test(name)).sort()
   .reduce((sum, name) => sum.update(name).update(fs.readFileSync(path.join(publicDir, name))), crypto.createHash("sha256")).digest("hex").slice(0, 12);
 
-/** ?watch= is a place id, "public" for the lists of places and tournaments, or "mine" for the visitor's own pages, or "admin". */
+/** ?watch= is a place id, "public" for the lists of places and tournaments, or "mine" for the visitor's own pages, or "tv-" and a screen's secret, or "admin". */
 function stream(req, res) {
   if (streams.size >= MAX_STREAMS) return res.status(503).json({ error: "تعذر تنفيذ الطلب" });
-  const { watch } = req.query, mine = watch === "mine", { placeId, customerId, adminId, adminUntil } = req.session;
-  const entry = { res, watch: watch === "public" ? "public" : Number(watch) || null, placeId: mine && placeId, customerId: mine && customerId, admin: watch === "admin" && adminId && adminUntil > Date.now() };
+  const { watch } = req.query, mine = watch === "mine", tv = /^tv-(\w+)$/.exec(watch), { placeId, customerId, adminId, adminUntil } = req.session;
+  const entry = { res, watch: watch === "public" ? "public" : Number(watch) || null, placeId: mine ? placeId : tv ? placeOf(tv[1])?.id : null, customerId: mine && customerId, admin: watch === "admin" && adminId && adminUntil > Date.now() };
   res.set({ "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no" });
   res.write(`retry: 3000\nid: ${version}\nevent: build\ndata: ${BUILD}\n\n`);
   streams.add(entry);

@@ -209,8 +209,8 @@ async function bookingPanel(box, p) {
   try { ({ days } = await api("GET", `/api/places/${p.id}/availability`)); }
   catch (error) { box.insertAdjacentHTML("beforeend", `<p class="muted">${esc(error.message)}</p>`); return; }
   const open = days.filter(d => d.open);
-  const state = { room: p.rooms[0].id, date: open[0]?.date, hours: 1, mode: "single", start: null }, saved = visit.get("pick-" + p.id);
-  if (saved && p.rooms.some(r => r.id === saved.room) && open.some(d => d.date === saved.date)) Object.assign(state, saved);
+  const state = { also: [], room: p.rooms[0].id, date: open[0]?.date, hours: 1, mode: "single", start: null }, saved = visit.get("pick-" + p.id);
+  if (saved && p.rooms.some(r => r.id === saved.room) && open.some(d => d.date === saved.date)) Object.assign(state, saved, { also: saved.also || [] });
   const area = document.createElement("div");
   area.className = "stack";
   box.append(area);
@@ -219,19 +219,23 @@ async function bookingPanel(box, p) {
   async function draw() {
     const mine = ++request;
     const chip = (key, value, label) => `<button type="button" class="chip" data-key="${key}" data-value="${esc(value)}" aria-pressed="${String(state[key]) === String(value)}">${esc(label)}</button>`;
-    const { slots } = await api("GET", `/api/places/${p.id}/availability?room=${state.room}&date=${state.date}&hours=${state.hours}`);
+    const { slots, together = [] } = await api("GET", `/api/places/${p.id}/availability?room=${state.room}&date=${state.date}&hours=${state.hours}${state.start && p.rooms.length > 1 ? `&start=${state.start}` : ""}`);
     if (mine !== request) return;
     if (!slots.some(s => s.start === state.start && s.free)) state.start = null;
+    const others = state.start ? together : [];
+    state.also = state.also.filter(id => others.some(r => r.id === id));
     const room = p.rooms.find(r => r.id === state.room);
     if (room.multi_price === null) state.mode = "single";
     const slot = slots.find(s => s.start === state.start);
+    const cost = s => state.mode === "multi" ? s.multi ?? s.price : s.price;
     morph(area, `<h2>احجز ميعاد</h2>
       <div class="stack" style="gap:6px"><span class="muted small">الروم</span><div class="chips">${p.rooms.map(r => chip("room", r.id, r.name)).join("")}</div></div>
       ${room.multi_price === null ? "" : `<div class="stack" style="gap:6px"><span class="muted small">نوع اللعب</span><div class="chips">${chip("mode", "single", `سنجل، ${money(room.hourly_price)}`)}${chip("mode", "multi", `مالتي، ${money(room.multi_price)}`)}</div></div>`}
       <div class="stack" style="gap:6px"><span class="muted small">اليوم</span><div class="chips days">${open.map(d => chip("date", d.date, dayName(d.date))).join("")}</div></div>
       <div class="stack" style="gap:6px"><span class="muted small">المدة</span><div class="chips">${[[1, "ساعة"], [1.5, "ساعة ونص"], [2, "ساعتين"], [3, "3 ساعات"], [4, "4 ساعات"], [6, "6 ساعات"]].map(([h, l]) => chip("hours", h, l)).join("")}</div></div>
       <div class="stack" style="gap:6px"><span class="muted small">بداية الحجز</span><div class="chips">${slots.map(s => s.free ? chip("start", s.start, clock(s.start)) : `<button type="button" class="chip taken" data-wait="${s.start}" aria-label="${clock(s.start)} محجوز، بلغني لو فضي">${clock(s.start)}</button>`).join("") || `<p class="muted">مفيش مواعيد فاضلة بالمدة دي في اليوم ده.</p>`}</div>${slots.some(s => !s.free) ? `<p class="muted small">المشطوب محجوز. دوس عليه ونبلغك لو فضي.</p>` : ""}</div>
-      <div class="row between"><span class="price num">${slot ? money(state.mode === "multi" ? slot.multi : slot.price) : p.price_rules.length ? "" : money((state.mode === "multi" ? room.multi_price : room.hourly_price) * state.hours)}</span><button class="btn" data-book ${state.start ? "" : "disabled"}>${state.start ? "كمّل الحجز" : "اختار ميعاد"}</button></div>
+      ${others.length ? `<div class="stack" style="gap:6px"><span class="muted small">جايين شلة؟ زوّد رومات في نفس الميعاد</span><div class="chips">${others.map(r => `<button type="button" class="chip" data-also="${r.id}" aria-pressed="${state.also.includes(r.id)}">+ ${esc(r.name)}، ${money(cost(r))}</button>`).join("")}</div></div>` : ""}
+      <div class="row between"><span class="price num">${slot ? money([slot, ...others.filter(r => state.also.includes(r.id))].reduce((n, s) => n + cost(s), 0)) : p.price_rules.length ? "" : money((state.mode === "multi" ? room.multi_price : room.hourly_price) * state.hours)}</span><button class="btn" data-book ${state.start ? "" : "disabled"}>${state.start ? "كمّل الحجز" : "اختار ميعاد"}</button></div>
       <p class="muted small">الدفع في المكان. الحجز بيتأكد لما المكان يوافق عليه.</p>`);
   }
   area.onclick = event => {
@@ -242,6 +246,13 @@ async function bookingPanel(box, p) {
       visit.set("pick-" + p.id, state);
       draw().then(() => $(`[data-key="${key}"][data-value="${value}"]`, area)?.focus()).catch(error => toast(error.message, true));
     }
+    const more = event.target.closest("[data-also]");
+    if (more) {
+      const id = Number(more.dataset.also);
+      state.also = state.also.includes(id) ? state.also.filter(x => x !== id) : [...state.also, id];
+      visit.set("pick-" + p.id, state);
+      draw().then(() => $(`[data-also="${id}"]`, area)?.focus()).catch(error => toast(error.message, true));
+    }
     const pick = { ...state }; // the page may update itself behind the form
     const wait = event.target.closest("[data-wait]");
     if (wait) asCustomer(() => openForm({
@@ -251,8 +262,8 @@ async function bookingPanel(box, p) {
     if (book) asCustomer(async () => {
       const { customer } = await api("GET", "/api/customer/me");
       openForm({
-        title: "تأكيد بيانات الحجز", text: `${p.rooms.find(r => r.id === pick.room).name}، ${dayAndTime(pick.start)}`, submit: "ابعت طلب الحجز",
-        fields: [...contactFields(customer), ...(p.coupons ? [{ name: "coupon", label: "كود خصم (اختياري)", required: false, attrs: { dir: "ltr", maxlength: 20, autocapitalize: "characters", autocomplete: "off" } }] : []), { name: "note", label: "ملاحظة للمكان (اختياري)", type: "textarea", required: false, wide: true, attrs: { maxlength: 300 } }],
+        title: "تأكيد بيانات الحجز", text: `${[pick.room, ...pick.also].map(id => p.rooms.find(r => r.id === id).name).join(" و")}، ${dayAndTime(pick.start)}`, submit: "ابعت طلب الحجز",
+        fields: [...contactFields(customer), ...(p.coupons ? [{ name: "coupon", label: `كود خصم (اختياري${pick.also.length ? "، على أول روم" : ""})`, required: false, attrs: { dir: "ltr", maxlength: 20, autocapitalize: "characters", autocomplete: "off" } }] : []), { name: "note", label: "ملاحظة للمكان (اختياري)", type: "textarea", required: false, wide: true, attrs: { maxlength: 300 } }],
         onSubmit: async values => {
           try { await api("POST", "/api/customer/bookings", { placeId: p.id, ...pick, ...values }); }
           catch (error) { if (error.status === 409) draw().catch(() => {}); throw error; }
@@ -391,12 +402,13 @@ async function accountPage(view) {
     const now = JSON.stringify([bookings, chats, loyalty, packages, waiting]);
     if (now === last || !$("#bookings")) return;
     last = now;
+    const groupOf = b => b.group_id ? bookings.filter(x => x.group_id === b.group_id && ["pending", "confirmed"].includes(x.status)).length : 1;
     morph($("#bookings"), bookings.map(b => {
       const missed = b.status === "pending" && b.start_at < Date.now();
       return `<div class="stack" style="gap:4px"><div class="row between"><a href="/place/${b.place_id}" data-go><strong>${esc(b.place_name)}</strong></a><span class="badge ${missed ? "" : b.status}">${missed ? "المكان ما ردش" : BOOKING[b.status]}</span></div>
       <p>${esc(b.room_name)}${b.mode === "multi" ? " (مالتي)" : ""}، ${dayAndTime(b.start_at)} لحد ${clock(b.end_at)}</p>
       <div class="row between"><span class="muted small">كود <span class="ltr">${esc(b.code)}</span>، ${money(b.price)}</span>
-      ${["pending", "confirmed"].includes(b.status) && b.start_at > Date.now() ? `<button class="btn ghost slim" data-cancel="${b.id}">إلغاء الحجز</button>` : ""}${b.can_review ? `<button class="btn slim" data-review="${b.place_id}">قيّم المكان</button>` : ""}</div></div>`;
+      ${["pending", "confirmed"].includes(b.status) && b.start_at > Date.now() ? `<button class="btn ghost slim" data-cancel="${b.id}" ${groupOf(b) > 1 ? "data-group" : ""}>إلغاء الحجز</button>` : ""}${b.can_review ? `<button class="btn slim" data-review="${b.place_id}">قيّم المكان</button>` : ""}</div></div>`;
     }).join("") || `<p class="muted">لسه ما حجزتش. <a href="/" data-go>شوف الأماكن</a></p>`);
     $("#waiting").hidden = !waiting.length;
     morph($("#waiting"), `<h2>قايمة الانتظار</h2><div class="lines">${waiting.map(w => `<div class="row between" data-id="${w.id}"><div><a href="/place/${w.place_id}" data-go><strong>${esc(w.place_name)}</strong></a><p class="small">${esc(w.room_name)}، ${dayAndTime(w.start_at)}</p>${w.notified_at ? `<p class="small available">فضي، وبلغناك. احجزه لو لسه متاح.</p>` : ""}</div><button class="btn ghost slim" data-unwait="${w.id}">شيل</button></div>`).join("")}</div>`);
@@ -411,7 +423,7 @@ async function accountPage(view) {
     const unwait = event.target.closest("[data-unwait]");
     if (unwait) run(unwait, async () => { await api("DELETE", `/api/customer/waitlist/${unwait.dataset.unwait}`); await refresh(); });
     const cancel = event.target.closest("[data-cancel]"), review = event.target.closest("[data-review]"), chat = event.target.closest("[data-chat]");
-    if (cancel) openForm({ title: "تلغي الحجز؟", text: "الميعاد هيرجع متاح لغيرك.", submit: "إلغاء الحجز", tone: "bad", onSubmit: async () => { await api("POST", `/api/customer/bookings/${cancel.dataset.cancel}/cancel`); await refresh(); } });
+    if (cancel) openForm({ title: "تلغي الحجز؟", text: "الميعاد هيرجع متاح لغيرك.", submit: "إلغاء الحجز", tone: "bad", fields: "group" in cancel.dataset ? [{ name: "all", label: "الغي كل الرومات اللي حجزتها مع بعض", type: "checkbox" }] : [], onSubmit: async values => { await api("POST", `/api/customer/bookings/${cancel.dataset.cancel}/cancel`, values); await refresh(); } });
     if (review) rateForm(Number(review.dataset.review), refresh).catch(error => toast(error.message, true));
     if (chat) openChat(Number(chat.dataset.chat), "customer", chat.dataset.title, refresh);
   };

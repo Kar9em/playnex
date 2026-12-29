@@ -185,7 +185,7 @@ function bill(session, now = Date.now()) {
   const items = itemsOf(session.id).reduce((sum, item) => sum + item.price * item.qty, 0);
   return { minutes, time_amount: time, items_amount: items, total: time + items };
 }
-const BOOKING_FIELDS = "id,code,room_id,room_name,customer_name,customer_phone,start_at,end_at,price,mode,note,status";
+const BOOKING_FIELDS = "id,code,room_id,room_name,customer_name,customer_phone,start_at,end_at,price,mode,note,status,group_id";
 /** Everything the daily board shows, in one request that the page repeats. */
 router.get("/owner/board", team, (req, res) => {
   const place = req.session.placeId, now = Date.now();
@@ -331,12 +331,13 @@ router.post("/owner/bookings/:id/:action", team, wrap((req, res) => {
   if (booking.status !== from) fail(409, "حالة الحجز اتغيرت. حدّث الصفحة.");
   if (action === "confirm" && booking.start_at <= now) fail(409, "ميعاد الحجز عدى.");
   if (["complete", "no_show"].includes(action) && booking.start_at > now) fail(409, "ميعاد الحجز لسه ما جاش.");
-  db.prepare("UPDATE bookings SET status=? WHERE id=?").run(to, booking.id);
+  // A group is answered as one. After that each room goes its own way.
+  const answered = booking.group_id && from === "pending" ? db.prepare("UPDATE bookings SET status=? WHERE group_id=? AND place_id=? AND status='pending' RETURNING id,room_name,code").all(to, booking.group_id, booking.place_id) : db.prepare("UPDATE bookings SET status=? WHERE id=? RETURNING id,room_name,code").all(to, booking.id);
   // The customer sees every answer in their account and on their phone. Only losing a confirmed booking is worth an email too.
   const place = db.prepare("SELECT name FROM places WHERE id=?").get(booking.place_id);
   if (action === "confirm") {
-    if (booking.start_at - now < REMIND * 1.25) db.prepare("UPDATE bookings SET reminded=1 WHERE id=?").run(booking.id); // this news is reminder enough
-    push(booking.customer_id, "حجزك اتأكد", `${place.name} وافق على حجزك: ${booking.room_name}، كود ${booking.code}.`);
+    if (booking.start_at - now < REMIND * 1.25) for (const { id } of answered) db.prepare("UPDATE bookings SET reminded=1 WHERE id=?").run(id); // this news is reminder enough
+    push(booking.customer_id, "حجزك اتأكد", `${place.name} وافق على حجزك: ${answered.map(b => `${b.room_name}، كود ${b.code}`).join(". ")}.`);
   }
   if (action === "reject") push(booking.customer_id, "المكان رفض طلب الحجز", `${place.name} مش هيقدر يستقبلك في الميعاد ده. جرّب ميعاد تاني.`, `/place/${booking.place_id}`);
   if (action === "cancel") {

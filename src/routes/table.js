@@ -77,4 +77,4 @@ router.post("/owner/qr/renew", owner, (req, res) => {
   res.json({ success: true });
 });
 
-module.exports = Object.assign(router, { waitingAt });
+module.exports = Object.assign(router, { waitingAt, svgOf });

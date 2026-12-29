@@ -57,7 +57,7 @@ router.post("/conversations", wrap((req, res) => {
 }));
 
 router.get("/loyalty", (req, res) => res.json({ points: ofCustomer(req.session.customerId), packages: packages.ofCustomer(req.session.customerId) }));
-router.get("/bookings", (req, res) => res.json(db.prepare(`SELECT b.id,b.code,b.place_id,p.name AS place_name,b.room_name,b.start_at,b.end_at,b.price,b.mode,b.status,
+router.get("/bookings", (req, res) => res.json(db.prepare(`SELECT b.id,b.code,b.place_id,p.name AS place_name,b.room_name,b.start_at,b.end_at,b.price,b.mode,b.status,b.group_id,
   (b.status='completed' AND NOT EXISTS(SELECT 1 FROM reviews r WHERE r.place_id=b.place_id AND r.customer_id=b.customer_id)) AS can_review
   FROM bookings b JOIN places p ON p.id=b.place_id WHERE b.customer_id=? ORDER BY b.start_at DESC LIMIT 100`).all(req.session.customerId)));
 router.post("/bookings", limit("booking", 30, 3600000), wrap((req, res) => {
@@ -65,17 +65,18 @@ router.post("/bookings", limit("booking", 30, 3600000), wrap((req, res) => {
   if (!place.booking_enabled) fail(409, "المكان ده مش بيستقبل حجوزات من الموقع دلوقتي.");
   const name = clean(req.body.name).slice(0, 60), phone = normalizePhone(req.body.phone);
   if (name.length < 2 || !validPhone(phone)) fail(400, "اكتب اسمك ورقم تليفون صحيح عشان المكان يقدر يوصلك.");
-  const booking = bookings.create.immediate(place, req.session.customerId, req.body, { name, phone, note: clean(req.body.note).slice(0, 300), code: clean(req.body.coupon) });
+  const made = bookings.create.immediate(place, req.session.customerId, req.body, { name, phone, note: clean(req.body.note).slice(0, 300), code: clean(req.body.coupon) });
   db.prepare("UPDATE customers SET name=?,phone=? WHERE id=?").run(name, phone, req.session.customerId);
-  tellOwner(place.id, "طلب حجز جديد على Pausa", `طلب حجز جديد في ${place.name}: ${booking.room_name} باسم ${name}. افتح لوحة التحكم للتأكيد أو الرفض.`);
-  res.status(201).json({ code: booking.code, start_at: booking.start_at, price: booking.price });
+  tellOwner(place.id, "طلب حجز جديد على Pausa", `طلب حجز جديد في ${place.name}: ${made.map(b => b.room_name).join(" و")} باسم ${name}. افتح لوحة التحكم للتأكيد أو الرفض.`);
+  res.status(201).json({ code: made[0].code, start_at: made[0].start_at, price: made.reduce((n, b) => n + b.price, 0), rooms: made.length });
 }));
 router.post("/bookings/:id/cancel", wrap((req, res) => {
-  const result = db.prepare("UPDATE bookings SET status='cancelled' WHERE id=? AND customer_id=? AND status IN ('pending','confirmed') AND start_at>?").run(req.params.id, req.session.customerId, Date.now());
-  if (!result.changes) fail(409, "الحجز ده ما ينفعش يتلغي دلوقتي.");
+  // One room, or the whole group when asked.
+  const gone = db.prepare(`UPDATE bookings SET status='cancelled' WHERE customer_id=@customer AND status IN ('pending','confirmed') AND start_at>@now AND (id=@id OR (@all=1 AND group_id=(SELECT group_id FROM bookings WHERE id=@id AND customer_id=@customer))) RETURNING room_name,code`).all({ id: Number(req.params.id), customer: req.session.customerId, now: Date.now(), all: req.body?.all ? 1 : 0 });
+  if (!gone.length) fail(409, "الحجز ده ما ينفعش يتلغي دلوقتي.");
   const row = db.prepare("SELECT b.*,p.name FROM bookings b JOIN places p ON p.id=b.place_id WHERE b.id=?").get(req.params.id);
   res.locals.placeId = row.place_id;
-  tellOwner(row.place_id, "إلغاء حجز على Pausa", `العميل ${row.customer_name} لغى حجز ${row.room_name} في ${row.name} (كود ${row.code}).`);
+  tellOwner(row.place_id, "إلغاء حجز على Pausa", `العميل ${row.customer_name} لغى حجز ${gone.map(b => `${b.room_name} (كود ${b.code})`).join(" و")} في ${row.name}.`);
   res.json({ success: true });
 }));
 

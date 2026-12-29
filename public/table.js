@@ -52,11 +52,22 @@ function qrPages(page, place) {
       <div class="row">${rooms.length ? `<button class="btn" data-print-qr>اطبع الأكواد</button><button class="btn ghost" data-renew-qr>غيّر الأكواد</button>` : `<p class="muted">ضيف أول روم من «بيانات المكان».</p>`}</div></section>
       <div class="qr-sheet">${rooms.map(r => `<figure class="qr" data-id="${r.id}">${place().logo ? `<img src="${esc(place().logo)}" alt="">` : ""}<h3>${esc(place().name)}</h3><a href="${esc(r.url)}" target="_blank" rel="noopener" aria-label="افتح صفحة ${esc(r.name)}">${r.svg}</a><figcaption><strong>${esc(r.name)}</strong><span>امسح الكود واطلب من المنيو</span></figcaption></figure>`).join("")}</div>`);
   }
+  async function drawScreen() {
+    const { url, note } = await api("GET", "/api/owner/screen");
+    if (page.current() !== "screen") return;
+    page.paint(`<section class="panel stack"><h2>شاشة العرض</h2><p class="muted">افتح اللينك ده من متصفح التلفزيون في مكانك. بيعرض الرومات الفاضية والمشغولة، والأسعار، وعرضك وباقاتك وبطولاتك، وكود يحجزوا بيه من الموبايل، وبيتحدّث لوحده. أسامي العملاء مش بتظهر.</p>
+        <p><a class="ltr" href="${esc(url)}" target="_blank" rel="noopener"><strong>${esc(url.replace(/^https?:\/\//, ""))}</strong></a></p>
+        <div class="row"><a class="btn" href="${esc(url)}" target="_blank" rel="noopener">افتح الشاشة</a><button class="btn ghost" data-renew-screen>غيّر اللينك</button></div>
+        <p class="muted small">في الشاشة نفسها، دوس مرة عشان تملا التلفزيون. لو التلفزيون من غير متصفح، وصّل لابتوب أو أي جهاز أندرويد.</p></section>
+      <section class="panel stack"><div class="row between"><h2>رسالتك على الشاشة</h2><button class="btn slim" data-screen-note="${esc(note)}">${note ? "تعديل" : "+ رسالة"}</button></div><p class="${note ? "" : "muted"}">${note ? esc(note) : "مثلاً: ماتش النهارده 9 مساءً، احجز مكانك."}</p></section>`);
+  }
   function click(button) {
-    if ("printQr" in button.dataset) print();
+    if ("renewScreen" in button.dataset) openForm({ title: "تغيّر لينك الشاشة؟", text: "الشاشة المفتوحة دلوقتي هتقف لحد ما تفتح اللينك الجديد.", submit: "غيّره", tone: "bad", onSubmit: async () => { await api("POST", "/api/owner/screen/renew"); await drawScreen(); } });
+    else if ("screenNote" in button.dataset) openForm({ title: "رسالتك على الشاشة", submit: "حفظ", draft: false, fields: [{ name: "note", label: "الرسالة (سيبها فاضية عشان تشيلها)", wide: true, required: false, value: button.dataset.screenNote, attrs: { maxlength: 120 } }], onSubmit: async values => { await api("PUT", "/api/owner/screen", values); await drawScreen(); toast("ظهرت على الشاشة."); } });
+    else if ("printQr" in button.dataset) print();
     else if ("renewQr" in button.dataset) openForm({ title: "تغيّر كل الأكواد؟", text: "الأكواد المطبوعة هتبطل، وهتحتاج تطبع الجديدة.", submit: "غيّرها", tone: "bad", onSubmit: async () => { await api("POST", "/api/owner/qr/renew"); await drawQr(); } });
     else return false;
     return true;
   }
-  return { drawQr, click };
+  return { drawQr, drawScreen, click };
 }

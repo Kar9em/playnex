@@ -46,7 +46,7 @@ app.use("/api/customer", require("./routes/customer"));
 app.use("/api/chat", require("./routes/chat"));
 app.use("/api/business", require("./routes/business").router);
 app.use("/api/admin", require("./routes/admin"));
-app.use("/api", require("./routes/public"), require("./routes/extras"), require("./routes/stock"), require("./routes/accounts"), require("./routes/debts"), require("./routes/staff"), require("./routes/shifts"), require("./routes/perks"), require("./routes/table"), require("./routes/owner"));
+app.use("/api", require("./routes/public"), require("./routes/extras"), require("./routes/stock"), require("./routes/accounts"), require("./routes/debts"), require("./routes/staff"), require("./routes/shifts"), require("./routes/perks"), require("./routes/table"), require("./routes/screen"), require("./routes/owner"));
 app.use("/api", (_req, res) => res.status(404).json({ error: "غير موجود" }));
 
 const referrer = (_req, res, next) => { res.set("Referrer-Policy", gsi.length ? "no-referrer-when-downgrade" : "no-referrer"); next(); };
@@ -56,6 +56,7 @@ app.get("/admin", referrer, (_req, res) => res.sendFile(path.join(config.ROOT, "
 app.get("/", referrer, (_req, res) => res.send(seo.home()));
 app.get("/tournaments", referrer, (_req, res) => res.send(seo.tournaments()));
 app.get("/place/:id", referrer, (req, res) => { const html = seo.place(req.params.id); res.status(html ? 200 : 404).send(html || seo.missing()); });
+app.get("/tv/:token", (_req, res) => res.sendFile(path.join(config.ROOT, "public", "tv.html")));
 app.get(["/account", "/dashboard", "/t/:token"], referrer, (_req, res) => res.send(seo.personal()));
 app.use((_req, res) => res.redirect("/"));
 

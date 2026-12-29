@@ -28,8 +28,10 @@ function watch(now = Date.now()) {
     const text = `${w.room_name} في ${place.name} فضيت ${day.format(w.start_at)} الساعة ${clock.format(w.start_at)}. احجزها قبل غيرك.`;
     if (!push(w.customer_id, "الميعاد اللي مستنيه فضي", text, `/place/${place.id}`)) tellCustomer(w.customer_id, "الميعاد اللي مستنيه على Pausa فضي", text);
   }
-  for (const b of db.prepare("UPDATE bookings SET reminded=1 WHERE status='confirmed' AND reminded=0 AND start_at>? AND start_at<=? RETURNING customer_id,room_name,start_at,(SELECT name FROM places WHERE id=place_id) AS place_name").all(now, now + REMIND)) {
-    push(b.customer_id, `حجزك الساعة ${clock.format(b.start_at)}`, `${b.room_name} في ${b.place_name}. لو مش هتقدر تيجي، الغي الحجز من «حجوزاتي».`);
+  const reminded = new Set(); // one reminder for a group
+  for (const b of db.prepare("UPDATE bookings SET reminded=1 WHERE status='confirmed' AND reminded=0 AND start_at>? AND start_at<=? RETURNING customer_id,group_id,room_name,start_at,(SELECT name FROM places WHERE id=place_id) AS place_name").all(now, now + REMIND)) {
+    if (b.group_id && reminded.size === reminded.add(b.group_id).size) continue;
+    push(b.customer_id, `حجزك الساعة ${clock.format(b.start_at)}`, `${b.group_id ? "الرومات اللي حجزتها" : b.room_name} في ${b.place_name}. لو مش هتقدر تيجي، الغي الحجز من «حجوزاتي».`);
   }
 }
 

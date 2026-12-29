@@ -270,6 +270,12 @@ for (const table of ["cash_entries", "purchases"]) ensureColumn(table, "shift_id
 ensureColumn("play_sessions", "rules", "TEXT"); // the price rules as they were at the start, so editing them never changes a running bill
 ensureColumn("play_sessions", "guest_phone", "TEXT NOT NULL DEFAULT ''");
 ensureColumn("play_sessions", "gift", "REAL NOT NULL DEFAULT 0"); // what a free loyalty hour took off
+// The secret in the TV screen's link, and the owner's message on it.
+ensureColumn("places", "screen_token", "TEXT");
+ensureColumn("places", "screen_note", "TEXT NOT NULL DEFAULT ''");
+db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_places_screen ON places(screen_token)");
+// Bookings made together share a group.
+ensureColumn("bookings", "group_id", "TEXT");
 // How much of the play time a package covered, and what a coupon took off.
 ensureColumn("play_sessions", "package_sale_id", "INTEGER REFERENCES package_sales(id) ON DELETE SET NULL");
 ensureColumn("play_sessions", "package_minutes", "INTEGER NOT NULL DEFAULT 0");

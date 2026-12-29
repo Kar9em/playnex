@@ -66,3 +66,51 @@ test("packages are paid once and used up, coupons keep their limits, and the rep
   url = await start(1);
   assert.equal((await staff("POST", `${url}/quote`, { coupon: "EID25", guest_phone: "01012121212" })).status, 409, "used up");
 });
+
+test("a group books its rooms together, all or none, and the place answers once", async () => {
+  const shop = await place("groups"), add = async (name, extra) => ok(await shop("POST", "/api/rooms", { name, hourly_price: 50, ...extra }), 201).id;
+  const rooms = [await add("1"), await add("2", { multi_price: 80 }), await add("3")], guest = await customer("group@example.com"), other = await customer("group2@example.com");
+  const url = `/api/places/${shop.id}/availability`, date = ok(await guest("GET", url)).days[3].date, { slots } = ok(await guest("GET", `${url}?room=${rooms[0]}&date=${date}&hours=2`));
+  const book = (who, i, more) => who("POST", "/api/customer/bookings", { placeId: shop.id, room: rooms[0], date, hours: 2, start: slots[i].start, name: "شلة", phone: "01066600001", ...more });
+  const free = async i => ok(await guest("GET", `${url}?room=${rooms[0]}&date=${date}&hours=2&start=${slots[i].start}`)).together.map(r => [r.id, r.price, r.multi]);
+  assert.deepEqual(await free(0), [[rooms[1], 100, 160], [rooms[2], 100, null]]);
+  ok(await book(other, 0, { room: rooms[2] }), 201);
+  assert.deepEqual((await free(0)).map(r => r[0]), [rooms[1]]);
+  const refused = await book(guest, 0, { also: [rooms[1], rooms[2]] });
+  assert.equal(refused.status, 409);
+  assert.equal(ok(await guest("GET", "/api/customer/bookings")).length, 0, "none was booked");
+  assert.deepEqual((({ price, rooms: n }) => [price, n])(ok(await book(guest, 0, { also: [rooms[1], rooms[1]], mode: "multi" }), 201)), [260, 2]);
+  assert.equal((await book(guest, 8, { also: [91, 92, 93, 94, 95, 96] })).status, 400);
+  const board = async () => ok(await shop("GET", "/api/owner/board")).bookings.filter(b => b.group_id);
+  ok(await shop("POST", `/api/owner/bookings/${(await board())[0].id}/confirm`));
+  assert.deepEqual((await board()).map(b => b.status), ["confirmed", "confirmed"]);
+  const mine = async () => ok(await guest("GET", "/api/customer/bookings")).map(b => b.status);
+  ok(await shop("POST", `/api/owner/bookings/${(await board())[0].id}/cancel`));
+  assert.deepEqual((await mine()).sort(), ["cancelled", "confirmed"]);
+  // A group is one of the three bookings a customer may have ahead.
+  ok(await book(guest, 8, { also: [rooms[1], rooms[2]] }), 201);
+  ok(await book(guest, 16), 201);
+  assert.equal((await book(guest, 24)).status, 409);
+  const [{ id }] = ok(await guest("GET", "/api/customer/bookings")).filter(b => b.start_at === slots[8].start);
+  assert.equal((await other("POST", `/api/customer/bookings/${id}/cancel`, { all: true })).status, 409);
+  ok(await guest("POST", `/api/customer/bookings/${id}/cancel`, { all: true }));
+  assert.equal((await mine()).filter(s => s === "cancelled").length, 4);
+});
+
+test("the TV shows what is free and never who is playing", async () => {
+  const shop = await place("bigscreen"), room = ok(await shop("POST", "/api/rooms", { name: "روم التلفزيون", hourly_price: 60 }), 201), second = ok(await shop("POST", "/api/rooms", { name: "2", hourly_price: 40 }), 201);
+  const { url } = ok(await shop("GET", "/api/owner/screen")), tv = async (link = url) => client()("GET", `/api${new URL(link).pathname}`);
+  ok(await shop("PUT", "/api/owner/screen", { note: "ماتش النهارده" }));
+  ok(await shop("PUT", "/api/owner/offer", { offer: "ساعتين والتالتة هدية" }));
+  ok(await shop("POST", `/api/rooms/${room.id}/session`, { planned_minutes: 60 }), 201);
+  const guest = db.prepare("INSERT INTO customers(contact,contact_type) VALUES('tv@example.com','email')").run().lastInsertRowid;
+  db.prepare("INSERT INTO bookings(code,place_id,room_id,room_name,customer_id,customer_name,customer_phone,start_at,end_at,price,status,created_at) VALUES('TV1',?,?,'2',?,'اسم سري','01066600002',?,?,40,'confirmed',1)").run(shop.id, second.id, guest, Date.now() + 600000, Date.now() + 2 * HOUR);
+  const shown = await tv(), data = ok(shown);
+  assert.deepEqual(data.rooms.map(r => [r.state, r.until > Date.now()]), [["busy", true], ["booked", true]]);
+  assert.deepEqual(data.slides.map(s => s.title), ["ماتش النهارده", "عرض"]);
+  assert.ok(!/اسم سري|01066600002/.test(JSON.stringify(data)));
+  assert.ok(!JSON.stringify(ok(await client()("GET", `/api/places/${shop.id}`))).includes(new URL(url).pathname.slice(4)), "the secret stays with the owner");
+  ok(await shop("POST", "/api/owner/screen/renew"));
+  assert.equal((await tv()).status, 404);
+  assert.equal((await client()("GET", "/tv/anything")).status, 200);
+});

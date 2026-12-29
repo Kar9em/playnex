@@ -1,6 +1,6 @@
 const router = require("express").Router();
 const { listPlaces, listedPlace, placeDetails, GOVERNORATES, CONSOLES } = require("../places");
-const { bookableDays, slots, readRequest } = require("../bookings");
+const { bookableDays, slots, readRequest, together } = require("../bookings");
 const { CLIENT_ID } = require("../google");
 const { fail, wrap } = require("../util");
 
@@ -14,7 +14,7 @@ router.get("/places/:id/availability", wrap((req, res) => {
   const days = bookableDays(place);
   if (!req.query.date) return res.json({ days, slots: [] });
   const { room, date, hours } = readRequest(place, req.query);
-  res.json({ days, slots: slots(place, room, date, hours) });
+  res.json({ days, slots: slots(place, room, date, hours), ...(req.query.start ? { together: together(place, req.query) } : {}) });
 }));
 
 module.exports = router;
