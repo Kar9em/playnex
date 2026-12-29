@@ -1,7 +1,7 @@
 // Income, costs and profit of one place over whole business days (6 AM to 6 AM, Cairo time).
 const db = require("./db");
 const { itemsOf } = require("./stock");
-const { MINUTE, DAY, addDays, businessDate, dayStart } = require("./time");
+const { MINUTE, DAY, addDays, businessDate, dayStart, weekday } = require("./time");
 
 const money = n => Math.round((n + Number.EPSILON) * 100) / 100;
 const sum = (rows, pick) => rows.reduce((total, row) => total + pick(row), 0);
@@ -70,6 +70,12 @@ function report(placeId, from, to) {
   const shifts = db.prepare("SELECT name AS by_name,closed_at-opened_at AS length,counted-expected AS difference FROM shifts WHERE place_id=? AND closed_at>=? AND closed_at<?").all(...range);
   const only = (kind, part) => row => row.kind === kind ? part(row) : 0, tag = (rows, kind) => rows.map(r => ({ ...r, kind }));
   const played = { count: () => 1, hours: s => (s.ended_at - s.started_at) / MINUTE / 60, amount: s => s.time_amount };
+  // By the business day a session began in, so Friday's late night stays Friday's. The average is over the days of that name in the range.
+  const byWeekday = new Map(group(sessions, s => weekday(businessDate(s.started_at)), played).map(g => [g.name, g]));
+  const weekdays = [6, 0, 1, 2, 3, 4, 5].map(day => {
+    const { count = 0, hours = 0, amount = 0 } = byWeekday.get(day) || {}, times = days.filter(d => weekday(d.date) === day).length;
+    return { day, count, hours, amount, average: money(amount / Math.max(1, times)) };
+  });
   const stock = itemsOf(placeId).filter(i => i.stock !== null);
   return {
     from, to,
@@ -86,6 +92,7 @@ function report(placeId, from, to) {
       sessions: only("session", () => 1), collected: only("session", s => s.total), sales: r => ["sale", "package"].includes(r.kind) ? r.amount : 0, discounts: only("session", discount), debt: only("session", s => s.debt),
       shifts: only("shift", () => 1), hours: only("shift", s => s.length / 3600000), difference: only("shift", s => s.difference)
     }).sort(byLargest("sessions")),
+    weekdays,
     items: group(sold, i => i.name, { qty: i => i.qty, amount: i => i.price * i.qty, cost: i => (i.unit_cost || 0) * i.qty, profit: i => (i.price - (i.unit_cost || 0)) * i.qty, uncosted: i => i.unit_cost === null ? 1 : 0 }).sort(byLargest("amount")),
     expenses: group(expenses, e => e.category, { count: () => 1, amount: e => e.amount }).sort(byLargest("amount")),
     income: group(income, e => e.category, { count: () => 1, amount: e => e.amount }).sort(byLargest("amount")),

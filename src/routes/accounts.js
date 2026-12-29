@@ -5,10 +5,11 @@ const { sell, takeBack } = require("../stock");
 const { addDebt, removeMove } = require("../debts");
 const { report } = require("../reports");
 const { sendCsv } = require("../csv");
+const { backup } = require("../owner-export");
 const { nameOf, readPaid, drawerShift, openShift } = require("../shifts");
 const { readDate } = require("./stock");
-const { addDays } = require("../time");
-const { clean, fail, wrap, readNumber, owner, team } = require("../util");
+const { addDays, businessDate } = require("../time");
+const { clean, fail, wrap, limit, readNumber, owner, team } = require("../util");
 
 const CATEGORIES = {
   expense: ["إيجار", "كهرباء", "مياه وغاز", "إنترنت", "مرتبات", "صيانة", "ألعاب واشتراكات", "أجهزة ودراعات", "نظافة", "إعلانات", "ضرايب ورسوم", "أخرى"],
@@ -60,11 +61,12 @@ function readReport(req) {
 }
 router.get("/owner/reports", owner, wrap((req, res) => res.json(readReport(req))));
 
+const WEEKDAYS = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
 const SHEETS = {
   summary: r => [["البند", "المبلغ"], ["إيراد اللعب", r.total.play], ["مبيعات البوفيه", r.total.buffet], ["إيرادات أخرى", r.total.other], ["خصومات وفروق", -r.total.discounts], ["وقت مدفوع بباقة أو هدية", -r.total.prepaid], ["إجمالي الإيراد", r.total.revenue],
     ["تكلفة البوفيه", r.total.buffet_cost], ["خامات مستخدمة", r.total.materials], ["هالك", r.total.waste], ["عجز الجرد", r.total.shortage], ["المصروفات", r.total.expenses], ["صافي الربح", r.total.profit], ["المشتريات", r.total.purchases], ["بيع على الحساب (شكك)", r.total.debt_added], ["اتسدد من الشكك", r.total.debt_paid], ["صافي الفلوس", r.total.cash],
     [], ["اليوم", "اللعب", "البوفيه", "إيرادات أخرى", "خصومات وفروق", "الإيراد", "المصروفات", "المشتريات"], ...r.days.map(d => [d.date, d.play, d.buffet, d.other, -d.discounts, d.revenue, d.expenses, d.purchases])],
-  play: r => [["الروم", "الجلسات", "الساعات", "الإيراد"], ...r.rooms.map(x => [x.name, x.count, x.hours, x.amount])],
+  play: r => [["الروم", "الجلسات", "الساعات", "الإيراد"], ...r.rooms.map(x => [x.name, x.count, x.hours, x.amount]), [], ["اليوم", "الجلسات", "الساعات", "الإيراد", "متوسط اليوم"], ...r.weekdays.map(x => [WEEKDAYS[x.day], x.count, x.hours, x.amount, x.average])],
   sales: r => [["الصنف", "الكمية", "المبيعات", "التكلفة", "الربح"], ...r.items.map(x => [x.name, x.qty, x.amount, x.cost, x.profit])],
   costs: r => [["المصروف", "العدد", "المبلغ"], ...r.expenses.map(x => [x.name, x.count, x.amount]), [], ["المشتريات", "الكمية", "المبلغ"], ...r.purchases.map(x => [x.name, x.qty, x.amount]),
     [], ["التاريخ", "العملية", "البند", "الكمية", "المبلغ", "ملاحظة أو مورّد"], ...r.ledger.map(x => [x.date, x.type, x.name, x.qty, x.amount, x.note])],
@@ -77,5 +79,7 @@ router.get("/owner/reports.csv", owner, wrap((req, res) => {
   const r = readReport(req);
   sendCsv(res, `pausa-${type}-${r.from}-${r.to}.csv`, SHEETS[type](r));
 }));
+
+router.get("/owner/backup.xlsx", owner, limit("backup", 10, 3600000), (req, res) => res.set({ "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Content-Disposition": `attachment; filename="pausa-backup-${businessDate()}.xlsx"`, "Cache-Control": "no-store" }).send(backup(req.session.placeId)));
 
 module.exports = Object.assign(router, { CATEGORIES });

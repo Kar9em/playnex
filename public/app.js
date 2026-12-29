@@ -203,7 +203,7 @@ function placeHtml(p, menu, events, liked) {
 
 /** Fills box and returns what updates the free times, or nothing when the place can't be booked here. */
 async function bookingPanel(box, p) {
-  const roomLine = r => `<div class="row between"><div><strong>${esc(r.name)}</strong><p class="muted small">${consoleHtml(r.console_type)}، ${r.controllers === 1 ? "دراع واحد" : r.controllers === 2 ? "دراعين" : r.controllers + " دراعات"}</p></div><span class="num">${rateText(r)}</span></div>`;
+  const roomLine = r => `<div class="row between"><div><strong>${esc(r.name)}</strong><p class="muted small">${consoleHtml(r.console_type)}${r.console_type === "PC" ? "" : `، ${r.controllers === 1 ? "دراع واحد" : r.controllers === 2 ? "دراعين" : r.controllers + " دراعات"}`}</p></div><span class="num">${rateText(r)}</span></div>`;
   box.innerHTML = `<h2>الرومات</h2><div class="lines">${p.rooms.map(roomLine).join("") || `<p class="muted">المكان لسه ما ضافش رومات.</p>`}</div>${p.price_rules.length ? `<div class="small"><p class="muted">السعر بيتغير حسب الوقت:</p>${p.price_rules.map(r => `<p><strong>${esc(r.name)}</strong>، ${ruleText(r)}</p>`).join("")}</div>` : ""}`;
   if (!p.rooms.length || role === "owner") return;
   let days;

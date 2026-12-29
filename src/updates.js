@@ -2,6 +2,12 @@
 // Every version in package.json needs an entry here. A version with no items reaches open pages without a message.
 // for: "all", "owner" (people running a place), "staff" (who work for them) or "customer" (also visitors who have not signed in).
 const RELEASES = [
+  { version: "2.19.0", items: [
+    { for: "owner", text: "أكتر الأيام زحمة: في «التقارير» جوه «اللعب»، بالساعات والإيراد ومتوسط كل يوم." },
+    { for: "owner", text: "نسخة احتياطية: نزّل كل بيانات مكانك في ملف Excel واحد من «بيانات المكان»." },
+    { for: "owner", text: "PC وXbox بقوا في أنواع الأجهزة. عدّل الروم واختار النوع." },
+    { for: "customer", text: "تقدر تدوّر على أماكن فيها PC أو Xbox." }
+  ] },
   { version: "2.18.0", items: [
     { for: "owner", text: "الصيانة: سجّل أعطال كل جهاز ومواعيد صيانته، ووقّف الروم عن الحجز لحد ما تتصلّح." },
     { for: "owner", text: "أداء الموظفين في «التقارير»: كل واحد حاسب كام جلسة، وخصوماته، وفرق الدرج في وردياته." },

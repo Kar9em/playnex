@@ -1,7 +1,7 @@
 // Packages, coupons and what came after them. A file of its own, since one address may register only ten places an hour.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { db, time, client, ok, customer, place, running, wind, HOUR } = require("./site");
+const { db, time, client, ok, customer, place, running, wind, HOUR, base } = require("./site");
 
 test("packages are paid once and used up, coupons keep their limits, and the reports still add up", async () => {
   const shop = await place("deals"), staff = client(), room = ok(await shop("POST", "/api/rooms", { name: "1", hourly_price: 60 }), 201), phone = "01077777777", today = time.businessDate();
@@ -171,4 +171,40 @@ test("a complaint reaches the owner alone, and the answer reaches the customer",
   assert.deepEqual([mine.status, mine.reply], ["solved", "حقك علينا"]);
   ok(await send(), 201); ok(await send(), 201); ok(await send(), 201);
   assert.equal((await send()).status, 409);
+});
+
+test("an owner's backup is an Excel file of their place alone, without secrets", async () => {
+  const mine = await place("backups"), other = await place("backups2"), names = [["جلسات مكاني <1>", mine], ["سر الجيران", other]];
+  for (const [name, shop] of names) {
+    const room = ok(await shop("POST", "/api/rooms", { name, hourly_price: 60, console_type: "PC" }), 201);
+    ok(await shop("POST", `/api/rooms/${room.id}/session`, {}), 201);
+    ok(await shop("POST", `/api/sessions/${(await running(shop, room.id)).id}/end`, {}));
+    ok(await shop("POST", "/api/owner/entries", { kind: "expense", category: "إيجار", amount: 100, note: `=1+1 ${name}` }), 201);
+    ok(await shop("POST", "/api/owner/staff", { name, username: `backup${room.id}`, password: "password-1" }), 201);
+  }
+  // Every table that belongs to a place is either in the file or left out on purpose.
+  const source = require("fs").readFileSync(require.resolve("../src/owner-export"), "utf8"), skipped = ["business_applications", "place_photos", "table_orders", "favorites", "waitlist", "stock_counts", "conversations", "debt_people"];
+  for (const { name } of db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND sql LIKE '%place_id%'").all()) assert.ok(source.includes(`FROM ${name} `)  || skipped.includes(name), `${name} is missing from the backup`);
+  const res = await fetch(`${base()}/api/owner/backup.xlsx`, { headers: { cookie: (await mine("GET", "/api/me")).cookie } }), file = Buffer.from(await res.arrayBuffer());
+  assert.equal(res.status, 200);
+  // Unpacks the zip by its own index.
+  const text = []; let at = file.readUInt32LE(file.length - 6);
+  for (let n = file.readUInt16LE(file.length - 12); n; n--) {
+    const size = file.readUInt32LE(at + 20), name = file.readUInt16LE(at + 28), start = file.readUInt32LE(at + 42), body = require("zlib").inflateRawSync(file.subarray(start + 30 + name, start + 30 + name + size));
+    assert.equal(require("zlib").crc32(body), file.readUInt32LE(at + 16));
+    text.push(body.toString()); at += 46 + name;
+  }
+  const all = text.join("\n");
+  assert.ok(all.includes("جلسات مكاني &lt;1&gt;") && all.includes("=1+1"));
+  assert.ok(!all.includes("سر الجيران") && !all.includes("$2"), "nothing of the neighbour's, and no password hash");
+  assert.equal((await client()("GET", "/api/owner/backup.xlsx")).status, 401);
+
+  const day = time.weekday(time.businessDate()), today = time.businessDate(), { weekdays } = ok(await mine("GET", `/api/owner/reports?from=${time.addDays(today, -13)}&to=${today}`));
+  assert.deepEqual(weekdays.filter(w => w.count).map(w => [w.day, w.count, w.amount, w.average]), [[day, 1, 1, .5]], "one session, over two such days");
+});
+
+test("the site's own daily backup is a full copy of the database", async () => {
+  const file = await require("../src/backup")(), copy = new (require("node:sqlite").DatabaseSync)(file, { readOnly: true });
+  assert.equal(copy.prepare("SELECT COUNT(*) AS n FROM places").get().n, db.prepare("SELECT COUNT(*) AS n FROM places").get().n);
+  copy.close();
 });
