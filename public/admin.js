@@ -1,15 +1,15 @@
 const STATUS = { pending_review: "جديد", needs_review: "محتاج قرار", approved: "معتمد", rejected: "مرفوض" };
 const ADVICE = { needs_review: "محتاج مراجعة", likely_legitimate: "غالباً حقيقي", suspicious: "مشكوك فيه" };
-let active = "applications", places = [], overview = {};
+let active = "applications", places = [], sponsors = [], overview = {};
 
 function drawTabs() {
-  morph($("#tabs"), [["applications", "طلبات التوثيق", overview.waiting], ["places", "الأماكن"], ["reviews", "التقييمات"]].map(([key, label, count]) => `<button class="chip" role="tab" data-tab="${key}" aria-selected="${active === key}">${label}${count ? `<span class="count">${count}</span>` : ""}</button>`).join(""));
+  morph($("#tabs"), [["applications", "طلبات التوثيق", overview.waiting], ["places", "الأماكن"], ["reviews", "التقييمات"], ["requests", "الوظائف والرعاية", overview.requests], ["sponsors", "الرعاة"]].map(([key, label, count]) => `<button class="chip" role="tab" data-tab="${key}" aria-selected="${active === key}">${label}${count ? `<span class="count">${count}</span>` : ""}</button>`).join(""));
 }
 async function load() {
   overview = await api("GET", "/api/admin/overview");
   morph($("#totals"), [["أماكن ظاهرة", overview.live], ["عملاء", overview.customers], ["حجوزات آخر 7 أيام", overview.bookings_week]].map(([k, v]) => `<div><p class="muted small">${k}</p><p class="price num">${v}</p></div>`).join(""));
   drawTabs();
-  await { applications, places: placesTab, reviews }[active]();
+  await { applications, places: placesTab, reviews, requests, sponsors: sponsorsTab }[active]();
 }
 let watching;
 async function watch(ids) {
@@ -45,6 +45,33 @@ async function reviews() {
   const rows = await api("GET", "/api/admin/reviews");
   morph($("#tab"), `<section class="panel lines">${rows.map(r => `<div class="row between"><div><strong>${esc(r.place_name)}</strong> <span class="num">★ ${r.rating}</span> ${r.visited ? `<span class="verified">✓ زيارة مؤكدة</span>` : `<span class="muted small">من غير زيارة مؤكدة</span>`}<p>${esc(r.author)}${r.comment ? `: ${esc(r.comment)}` : ""}</p>${r.reply ? `<p class="muted small">رد المكان: ${esc(r.reply)}</p>` : ""}</div><button class="btn ghost slim" data-review="${r.id}">حذف</button></div>`).join("") || `<p class="muted">مفيش تقييمات.</p>`}</section>`);
 }
+async function requests() {
+  const rows = await api("GET", "/api/admin/requests");
+  morph($("#tab"), rows.map(r => `<article class="panel stack" data-id="${r.id}">
+    <div class="row between"><h2>${esc(r.name)}</h2><span class="badge ${r.done ? "" : "pending"}">${r.kind === "job" ? "طلب وظيفة" : "طلب رعاية"}${r.done ? "، اتراجع" : ""}</span></div>
+    ${r.kind === "job" ? `<p><strong>الوظيفة:</strong> ${esc(r.subject)}${r.area ? `، ${esc(r.area)}` : ""}</p>` : ""}
+    <p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(r.body)}</p>
+    <p><a class="ltr" href="tel:${esc(r.phone)}">${esc(r.phone)}</a> ${r.email ? `<a class="ltr" href="mailto:${esc(r.email)}">${esc(r.email)}</a>` : ""} ${link(r.link, "الرابط اللي بعته")} <span class="muted small">${dayAndTime(r.created_at)}</span></p>
+    <div class="row"><a class="btn good slim" href="${esc(whatsappLink(r.phone, `أهلاً ${r.name}، معاك Pausa بخصوص ${r.kind === "job" ? "طلب الوظيفة" : "طلب الرعاية"}.`))}" target="_blank" rel="noopener">واتساب</a><button class="btn ghost slim" data-done="${r.done ? "" : 1}">${r.done ? "رجّعه جديد" : "اتراجع"}</button><button class="btn ghost slim" data-drop-request>حذف</button></div></article>`).join("") || `<div class="empty">لسه مفيش طلبات.</div>`);
+}
+async function sponsorsTab() {
+  sponsors = await api("GET", "/api/admin/sponsors");
+  morph($("#tab"), `<div><button class="btn" data-add-sponsor>+ راعي جديد</button></div><section class="panel lines">${sponsors.map(s => `<div class="row between" data-id="${s.id}"><div class="who"><span class="plate"><img src="${esc(s.logo)}" alt=""></span><div><strong>${esc(s.name)}</strong> ${s.main ? `<span class="small official">الراعي الرسمي</span>` : ""} ${s.hidden ? `<span class="badge rejected">مخفي</span>` : ""}<p class="muted small">${esc(s.about)}</p>${link(s.url, "الرابط")}</div></div>
+    <div class="row"><button class="btn ghost slim" data-edit-sponsor>تعديل</button><button class="btn ghost slim" data-drop-sponsor>حذف</button></div></div>`).join("") || `<p class="muted">لسه مفيش رعاة. أول ما تضيف راعي، لوجوه هيظهر تحت الأماكن في الصفحة الرئيسية.</p>`}</section>`);
+}
+function sponsorEditor(s) {
+  openForm({
+    title: s ? `تعديل ${s.name}` : "راعي جديد",
+    fields: [{ name: "name", label: "الاسم", value: s?.name, attrs: { minlength: 2, maxlength: 60 } }, { name: "url", label: "الرابط (اختياري)", type: "url", required: false, value: s?.url, attrs: { dir: "ltr", placeholder: "https://" } },
+      { name: "about", label: "سطر عنه أو عرض منه (اختياري)", wide: true, required: false, value: s?.about, attrs: { maxlength: 140 } }, { name: "logo", label: s ? "لوجو جديد (اختياري)" : "اللوجو (PNG أو JPG أو WEBP، لحد 2 ميجا)", type: "file", wide: true, required: !s, attrs: { accept: "image/png,image/jpeg,image/webp" } },
+      { name: "main", label: "الراعي الرسمي (بيظهر أكبر وفي الأول)", type: "checkbox", value: s?.main }, { name: "hidden", label: "مخفي عن الناس", type: "checkbox", value: s?.hidden }],
+    onSubmit: async values => {
+      const body = new FormData();
+      for (const [key, value] of Object.entries(values)) if (!(value instanceof File) || value.size) body.append(key, value);
+      await api(s ? "PUT" : "POST", `/api/admin/sponsors${s ? "/" + s.id : ""}`, body); await load();
+    }
+  });
+}
 function placeForm(p) {
   openForm({
     title: p ? `تعديل ${p.name}` : "مكان جديد",
@@ -74,6 +101,12 @@ $("#panel").onclick = event => {
   if ("edit" in d) return placeForm(place);
   if ("suspend" in d) return run(button, async () => { await api("PUT", `/api/admin/places/${place.id}`, { suspended: !place.suspended }); await load(); });
   if ("delete" in d) return openForm({ title: `تحذف ${place.name}؟`, text: "هيتحذف معاه الرومات والحجوزات والرسايل والتقييمات، ومش هترجع. لو عايز تخفيه بس، استخدم «إيقاف».", submit: "حذف نهائي", tone: "bad", onSubmit: async () => { await api("DELETE", `/api/admin/places/${place.id}`); await load(); } });
+  if ("done" in d) return run(button, async () => { await api("PUT", `/api/admin/requests/${card.dataset.id}`, { done: Boolean(d.done) }); await load(); });
+  if ("dropRequest" in d) return openForm({ title: "تحذف الطلب؟", submit: "حذف", tone: "bad", onSubmit: async () => { await api("DELETE", `/api/admin/requests/${card.dataset.id}`); await load(); } });
+  if ("addSponsor" in d) return sponsorEditor();
+  const sponsor = card && sponsors.find(s => s.id === Number(card.dataset.id));
+  if ("editSponsor" in d) return sponsorEditor(sponsor);
+  if ("dropSponsor" in d) return openForm({ title: `تحذف ${sponsor.name}؟`, submit: "حذف", tone: "bad", onSubmit: async () => { await api("DELETE", `/api/admin/sponsors/${sponsor.id}`); await load(); } });
   if (d.review) return openForm({ title: "تحذف التقييم؟", submit: "حذف", tone: "bad", onSubmit: async () => { await api("DELETE", `/api/admin/reviews/${d.review}`); await load(); } });
 };
 signedOut = () => { if (!$("#panel").hidden) show(false); };

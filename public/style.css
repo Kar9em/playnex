@@ -72,6 +72,21 @@ footer { border-top: 1px solid var(--line); padding: 20px; color: var(--muted); 
 .available { color: var(--free); }
 .occupied { color: var(--busy); }
 
+/* Sponsors and the round button to the jobs page */
+.backers { margin-top: 48px; }
+.sponsors { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 16px; }
+.sponsor { display: flex; gap: 14px; align-items: center; color: inherit; text-decoration: none; overflow-wrap: anywhere; }
+.sponsor > .stack { min-width: 0; }
+a.sponsor:hover { border-color: var(--blue); }
+.sponsor.main { grid-column: 1 / -1; border-color: var(--wait); }
+.official { color: var(--wait); font-weight: 700; }
+.plate { flex: none; width: 84px; height: 84px; padding: 8px; display: grid; place-items: center; background: #fff; border-radius: 12px; }
+.plate img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+.main .plate { width: 128px; height: 128px; }
+.round { position: fixed; bottom: 20px; left: 20px; z-index: 4; width: 76px; height: 76px; display: grid; place-content: center; border-radius: 50%; background: #1c66e0; color: #fff; font-size: 15px; font-weight: 800; line-height: 1.35; text-align: center; text-decoration: none; box-shadow: 0 8px 24px #0009; }
+.round:hover { background: #2a74ee; }
+body:has(.round:not([hidden])) footer { padding-bottom: 108px; }
+
 /* Place page */
 .split { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; align-items: start; }
 .photos { display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x proximity; }
@@ -135,7 +150,7 @@ td .ltr { white-space: nowrap; }
 .qr figcaption strong { font-size: 20px; }
 @media print {
   body { background: #fff; }
-  header, footer, .back, .tabs, .no-print, #tabs, main > #view > .stack > .row, #toast, #update { display: none !important; }
+  header, footer, .round, .back, .tabs, .no-print, #tabs, main > #view > .stack > .row, #toast, #update { display: none !important; }
   main { padding: 0; }
   .qr-sheet { grid-template-columns: 1fr 1fr; }
   .qr { border: 1px dashed #999; }

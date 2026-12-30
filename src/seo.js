@@ -4,6 +4,7 @@ const path = require("path");
 const db = require("./db");
 const { ROOT, appBaseUrl } = require("./config");
 const { listPlaces, placeDetails } = require("./places");
+const { listSponsors } = require("./sponsors");
 const { escapeHtml: esc } = require("./util");
 
 const TEMPLATE = fs.readFileSync(path.join(ROOT, "public", "index.html"), "utf8");
@@ -38,12 +39,19 @@ function html({ title, description, url, body = "", data, index = true }) {
 }
 
 function home() {
-  const places = listPlaces();
+  const places = listPlaces(), sponsors = listSponsors();
   return html({
     ...HOME, url: "/",
     data: { "@context": "https://schema.org", "@type": "WebSite", name: "Pausa", alternateName: "باوزا", url: `${appBaseUrl}/`, inLanguage: "ar" },
     body: `<section class="lead stack"><h1>اختار مكانك واحجز <span>ميعادك</span></h1><p class="muted">أسعار ومواعيد مراكز البلايستيشن والكافيهات قبل ما تنزل.</p></section>
-    <div class="grid">${places.map(p => `<a class="panel card" href="/place/${p.id}"><h3>${esc(p.name)}</h3><p class="muted small">${esc(summary(p))}</p><p>${priceText(p)}</p></a>`).join("")}</div>`
+    <div class="grid">${places.map(p => `<a class="panel card" href="/place/${p.id}"><h3>${esc(p.name)}</h3><p class="muted small">${esc(summary(p))}</p><p>${priceText(p)}</p></a>`).join("")}</div>${sponsors.length ? `<h2>رعاة Pausa</h2><p>${sponsors.map(s => esc(s.name)).join("، ")}</p>` : ""}`
+  });
+}
+
+function jobs() {
+  return html({
+    title: "اشتغل معانا | Pausa", description: "قدّم على شغل مع Pausa، منصة حجز مراكز البلايستيشن والكافيهات.", url: "/jobs",
+    body: `<section class="lead"><h1>اشتغل مع Pausa</h1></section>`
   });
 }
 
@@ -80,8 +88,8 @@ const personal = () => html({ ...HOME, url: "/", index: false });
 const robots = () => `User-agent: *\nAllow: /\n\nSitemap: ${appBaseUrl}/sitemap.xml\n`;
 function sitemap() {
   const ids = db.prepare("SELECT p.id FROM places p JOIN business_applications b ON b.place_id=p.id AND b.status='approved' WHERE p.suspended=0 ORDER BY p.id").all();
-  const urls = ["/", "/tournaments", ...ids.map(p => `/place/${p.id}`)];
+  const urls = ["/", "/tournaments", "/jobs", ...ids.map(p => `/place/${p.id}`)];
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map(u => `  <url><loc>${esc(appBaseUrl + u)}</loc></url>`).join("\n")}\n</urlset>\n`;
 }
 
-module.exports = { home, tournaments, place, missing, personal, robots, sitemap };
+module.exports = { home, tournaments, jobs, place, missing, personal, robots, sitemap };

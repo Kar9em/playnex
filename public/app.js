@@ -58,12 +58,14 @@ async function render() {
   const path = location.pathname, view = $("#view");
   const place = /^\/place\/(\d+)$/.exec(path), table = /^\/t\/([\w-]+)$/.exec(path);
   $("#back").hidden = path === "/" || Boolean(table);
+  $("#apply").hidden = role === "owner" || !["/", "/tournaments"].includes(path); // elsewhere it would cover the booking buttons
   if (rendered || !view.children.length) view.innerHTML = `<p class="muted">جاري التحميل...</p>`; // the first page arrives filled in
   rendered = true;
   try {
     if (place) await placePage(view, place[1]);
     else if (table) await tablePage(view, table[1]);
     else if (path === "/tournaments") await tournamentsPage(view);
+    else if (path === "/jobs") jobsPage(view);
     else if (path === "/account") role === "customer" ? await accountPage(view) : go("/", true);
     else if (path === "/dashboard") role === "owner" ? await dashboardPage(view) : go("/", true);
     else await homePage(view);
@@ -88,7 +90,8 @@ const distanceText = km => km < 1 ? `على بعد ${Math.max(50, Math.round(km 
 const filters = { q: "", type: "", governorate: "", console: "", sort: "new", ...visit.get("filters") };
 async function homePage(view) {
   document.title = "Pausa | احجز روم بلايستيشن";
-  let places = await api("GET", "/api/places"), here = visit.get("here"), liked = new Set(role === "customer" ? await api("GET", "/api/customer/favorites").catch(() => []) : []), onlyLiked = liked.size > 0 && Boolean(visit.get("liked"));
+  const sponsors = () => api("GET", "/api/sponsors").catch(() => null); // the places show even if this fails
+  let [places, backers] = await Promise.all([api("GET", "/api/places"), sponsors()]), here = visit.get("here"), liked = new Set(role === "customer" ? await api("GET", "/api/customer/favorites").catch(() => []) : []), onlyLiked = liked.size > 0 && Boolean(visit.get("liked"));
   if (filters.sort === "near" && !here) filters.sort = "new";
   const option = (value, label, key) => `<option value="${esc(value)}" ${filters[key] === value ? "selected" : ""}>${esc(label)}</option>`;
   view.innerHTML = `
@@ -104,7 +107,11 @@ async function homePage(view) {
       ${liked.size ? `<div><button type="button" class="chip" id="liked" aria-pressed="${onlyLiked}">♥ المفضلة بس</button></div>` : ""}
       <p class="muted" id="count" role="status"></p>
     </form>
-    <div class="grid" id="grid" style="margin-top:16px"></div>`;
+    <div class="grid" id="grid" style="margin-top:16px"></div>
+    <section class="stack backers" id="backers"></section>`;
+  const backersBox = $("#backers"), drawBackers = () => { if (backers) morph(backersBox, sponsorsHtml(backers)); };
+  backersBox.onclick = event => { if (event.target.closest("[data-sponsor-us]")) sponsorForm(); };
+  drawBackers();
   const cheapest = p => p.rooms.length ? Math.min(...p.rooms.map(r => r.hourly_price)) : Infinity;
   const draw = () => {
     const words = filters.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -137,7 +144,7 @@ async function homePage(view) {
   };
   form.onsubmit = event => event.preventDefault();
   draw();
-  cleanup = stayLive("public", async () => { const fresh = await api("GET", "/api/places"); if (form.isConnected) { places = fresh; draw(); } });
+  cleanup = stayLive("public", async () => { const [fresh, now] = await Promise.all([api("GET", "/api/places"), sponsors()]); if (form.isConnected) { places = fresh; backers = now || backers; draw(); drawBackers(); } });
 }
 
 /* Place and booking */

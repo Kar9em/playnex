@@ -28,6 +28,7 @@ router.use(admin);
 router.get("/overview", (_req, res) => res.json(db.prepare(`SELECT
   (SELECT COUNT(*) FROM places p JOIN business_applications b ON b.place_id=p.id AND b.status='approved' WHERE p.suspended=0) AS live,
   (SELECT COUNT(*) FROM business_applications WHERE status IN ('pending_review','needs_review')) AS waiting,
+  (SELECT COUNT(*) FROM contact_requests WHERE done=0) AS requests,
   (SELECT COUNT(*) FROM customers) AS customers,
   (SELECT COUNT(*) FROM bookings WHERE created_at>?) AS bookings_week`).get(Date.now() - 7 * 86400000)));
 
