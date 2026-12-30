@@ -268,6 +268,9 @@ ensureColumn("rooms", "controllers", "INTEGER NOT NULL DEFAULT 2");
 // Two players and a full team often pay different rates. Empty: the room has one price.
 ensureColumn("rooms", "multi_price", "REAL");
 ensureColumn("rooms", "qr_token", "TEXT"); // the secret in the table's QR link; empty until the owner opens the codes
+// What the owner answers under a rating. A rating changed after that keeps the answer, and the owner is told.
+ensureColumn("reviews", "reply", "TEXT NOT NULL DEFAULT ''");
+ensureColumn("reviews", "replied_at", "INTEGER");
 ensureColumn("bookings", "reminded", "INTEGER NOT NULL DEFAULT 0");
 ensureColumn("places", "lat", "REAL"); // set by the owner standing at the place; empty: taken from the map link when it has them
 ensureColumn("places", "lng", "REAL");

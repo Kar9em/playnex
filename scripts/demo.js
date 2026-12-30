@@ -36,7 +36,7 @@ book(roomIds[0], "عميل تجريبي", nextHour - 48 * HOUR, "completed");
 const live = db.prepare("INSERT INTO play_sessions(place_id,room_id,room_name,hourly_price,planned_minutes,started_at) VALUES(1,?,'روم 1',60,120,?)").run(roomIds[0], now - 47 * 60000).lastInsertRowid;
 db.prepare("INSERT INTO session_items(session_id,name,price,qty) VALUES(?,'شاي',15,2)").run(live);
 db.prepare("UPDATE rooms SET status='occupied' WHERE id=?").run(roomIds[0]);
-db.prepare("INSERT INTO reviews(place_id,customer_id,author,rating,comment,created_at) VALUES(2,?,'عميل',4,'تقييم تجريبي.',?)").run(customer, now);
+for (const place of [1, 2]) db.prepare("INSERT INTO reviews(place_id,customer_id,author,rating,comment,created_at) VALUES(?,?,'عميل',4,'تقييم تجريبي.',?)").run(place, customer, now);
 
 const today = businessDate(now);
 const item = db.prepare("INSERT INTO menu_items(place_id,name,price,cost,stock,min_stock,unit,for_sale) VALUES(1,?,?,?,?,?,?,?)");

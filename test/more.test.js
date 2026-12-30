@@ -152,6 +152,30 @@ test("a faulty room can't be booked or started, and its repair is an expense", a
   assert.deepEqual([sara.name, sara.sessions, sara.collected, sara.discounts, sara.shifts, sara.difference], ["سارة", 1, 50, 10, 1, -10]);
 });
 
+test("the owner answers a rating in public, and only on their own place", async () => {
+  const shop = await place("answers"), other = await place("answers2"), staff = client(), guest = await customer("rater@example.com");
+  ok(await shop("POST", "/api/owner/staff", { name: "سارة", username: "answers.staff", password: "password-1" }), 201);
+  ok(await staff("POST", "/api/login", { username: "answers.staff", password: "password-1" }));
+  const rate = (rating, comment) => guest("POST", "/api/customer/reviews", { placeId: shop.id, rating, comment, name: "منى" });
+  const mine = async () => ok(await shop("GET", "/api/owner/reviews")), shown = async () => ok(await client()("GET", `/api/places/${shop.id}`)).reviews[0];
+  assert.deepEqual(await mine(), { count: 0, rating: null, reviews: [] });
+  ok(await rate(2, "الدراع وحش"), 201);
+  const { rating, reviews: [r] } = await mine(), url = `/api/owner/reviews/${r.id}`;
+  assert.deepEqual([rating, r.author, r.comment, r.reply, r.changed], [2, "منى", "الدراع وحش", "", 0]);
+  assert.equal((await staff("GET", "/api/owner/reviews")).status, 403);
+  assert.equal((await staff("POST", url, { reply: "x" })).status, 403);
+  assert.equal((await other("POST", url, { reply: "x" })).status, 404);
+  assert.equal((await guest("POST", url, { reply: "x" })).status, 401);
+  assert.equal((await shown()).reply, "");
+  ok(await shop("POST", url, { reply: "  غيّرنا الدراع  " }));
+  assert.equal((await shown()).reply, "غيّرنا الدراع");
+  db.prepare("UPDATE reviews SET replied_at=replied_at-1000 WHERE id=?").run(r.id);
+  ok(await rate(5, "اتحسن"), 201);
+  assert.deepEqual([(await shown()).reply, (await mine()).reviews[0].changed], ["غيّرنا الدراع", 1], "a new rating keeps the answer, and the owner is told");
+  ok(await shop("POST", url, { reply: "" }));
+  assert.deepEqual([(await shown()).reply, (await shown()).rating, (await mine()).reviews[0].changed], ["", 5, 0]);
+});
+
 test("a complaint reaches the owner alone, and the answer reaches the customer", async () => {
   const shop = await place("grumbles"), other = await place("grumbles2"), staff = client(), guest = await customer("angry@example.com");
   ok(await shop("POST", "/api/owner/staff", { name: "سارة", username: "grumbles.staff", password: "password-1" }), 201);

@@ -10,6 +10,7 @@ const offerHtml = p => p.offer ? `<p class="offer"><strong>عرض:</strong> ${es
 const logoHtml = p => `<div class="logo">${p.logo ? `<img src="${esc(p.logo)}" alt="">` : esc((p.name || "?").charAt(0))}</div>`;
 const devices = rooms => [...new Set(rooms.map(r => r.console_type))].map(consoleHtml).join("، ");
 const ratingText = p => p.review_count ? `<span class="num">★ ${p.rating}</span> <span class="muted small">(${p.review_count})</span>` : `<span class="muted small">لسه من غير تقييم</span>`;
+const replyHtml = (label, reply) => `<div class="reply"><p class="small muted">${label}</p><p>${esc(reply)}</p></div>`;
 const minuteText = m => clock(Date.UTC(2026, 0, 1, 0, m) - 2 * 3600000); // January in Cairo is UTC+2
 const WEEKDAYS = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
 /** One line for each price that follows the clock. */
@@ -196,7 +197,7 @@ function placeHtml(p, menu, events, liked) {
         ${here.length ? `<section class="panel stack" id="events"><h2>البطولات الجاية</h2><div class="lines">${here.map(t => tournamentHtml(t)).join("")}</div></section>` : ""}
         ${p.packages.length ? `<section class="panel stack"><h2>باقات واشتراكات</h2><div class="lines">${p.packages.map(k => `<div class="row between"><div><strong>${esc(k.name)}</strong><p class="muted small">${packageText(k)}</p></div><strong class="num">${money(k.price)}</strong></div>`).join("")}</div><p class="muted small">الشرا من المكان برقم تليفونك.</p></section>` : ""}
         ${menu.length ? `<section class="panel stack"><h2>المنيو</h2><div class="lines">${menu.map(m => `<div class="row between"><span>${esc(m.name)}</span><span class="num">${money(m.price)}</span></div>`).join("")}</div></section>` : ""}
-        <section class="panel stack"><div class="row between"><h2>التقييمات</h2>${role === "owner" ? "" : `<button class="btn ghost slim" id="rate">قيّم المكان</button>`}</div><div class="lines">${p.reviews.map(r => `<div><p><strong>${esc(r.author)}</strong> <span class="num">★ ${r.rating}</span> ${r.visited ? `<span class="verified">✓ زيارة مؤكدة</span> ` : ""}<span class="muted small">${cairo({ day: "numeric", month: "long", year: "numeric" }).format(r.created_at)}</span></p>${r.comment ? `<p>${esc(r.comment)}</p>` : ""}</div>`).join("") || `<p class="muted">لسه مفيش تقييمات. كن أول واحد.</p>`}</div></section>
+        <section class="panel stack"><div class="row between"><h2>التقييمات</h2>${role === "owner" ? "" : `<button class="btn ghost slim" id="rate">قيّم المكان</button>`}</div><div class="lines">${p.reviews.map(r => `<div><p><strong>${esc(r.author)}</strong> <span class="num">★ ${r.rating}</span> ${r.visited ? `<span class="verified">✓ زيارة مؤكدة</span> ` : ""}<span class="muted small">${cairo({ day: "numeric", month: "long", year: "numeric" }).format(r.created_at)}</span></p>${r.comment ? `<p>${esc(r.comment)}</p>` : ""}${r.reply ? replyHtml("رد المكان", r.reply) : ""}</div>`).join("") || `<p class="muted">لسه مفيش تقييمات. كن أول واحد.</p>`}</div></section>
       </div>
     </div></div>`;
 }

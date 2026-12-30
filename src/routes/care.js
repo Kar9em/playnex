@@ -1,8 +1,8 @@
-// Maintenance, and customers' complaints.
+// Maintenance, customers' complaints, and the owner's answers to ratings.
 const router = require("express").Router();
 const db = require("../db");
 const { DAY, addDays, businessDate, isDate } = require("../time");
-const { listedPlace } = require("../places");
+const { listedPlace, VISITED } = require("../places");
 const { nameOf, openShift, drawerShift } = require("../shifts");
 const { tellOwner, tellCustomer } = require("../notify");
 const { clean, fail, wrap, limit, readNumber, normalizePhone, validPhone, owner, team, customer } = require("../util");
@@ -93,6 +93,18 @@ router.post("/owner/complaints/:id", owner, wrap((req, res) => {
   if (status === "solved" && !reply && !c.reply) fail(400, "اكتب للعميل عملت إيه.");
   db.prepare("UPDATE complaints SET status=?,reply=?,answered_at=? WHERE id=?").run(status, reply || c.reply, Date.now(), c.id);
   if (reply !== c.reply || status !== c.status) tellCustomer(c.customer_id, "رد على شكوتك على Pausa", `${c.place_name}: ${reply || c.reply || "شكوتك بتتراجع دلوقتي."}`);
+  res.json({ success: true });
+}));
+
+/* Ratings and the owner's answers are public. */
+router.get("/owner/reviews", owner, (req, res) => res.json({
+  ...db.prepare("SELECT COUNT(*) AS count,ROUND(AVG(rating),1) AS rating FROM reviews WHERE place_id=?").get(req.session.placeId),
+  reviews: db.prepare(`SELECT r.id,r.author,r.rating,r.comment,r.created_at,r.reply,(r.reply<>'' AND r.created_at>r.replied_at) AS changed,${VISITED} FROM reviews r WHERE r.place_id=? ORDER BY r.created_at DESC LIMIT 200`).all(req.session.placeId)
+}));
+/** An empty reply takes the answer off the page. */
+router.post("/owner/reviews/:id", owner, wrap((req, res) => {
+  const reply = clean(req.body.reply).slice(0, 600);
+  if (!db.prepare("UPDATE reviews SET reply=?,replied_at=? WHERE id=? AND place_id=?").run(reply, reply ? Date.now() : null, req.params.id, req.session.placeId).changes) fail(404, "التقييم ده مش موجود.");
   res.json({ success: true });
 }));
 

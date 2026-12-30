@@ -35,7 +35,7 @@ const SHEETS = [
   ["مواعيد الصيانة", "SELECT u.*,r.name AS room_name FROM upkeep u JOIN rooms r ON r.id=u.room_id WHERE u.place_id=? ORDER BY u.next_on", [["الروم", u => u.room_name], ["الصيانة", u => u.name], ["الميعاد", u => u.next_on], ["كل كام يوم", u => u.every_days || "مرة واحدة"]]],
   ["الشكاوى", "SELECT * FROM complaints WHERE place_id=? ORDER BY id", [["الوقت", c => at(c.created_at)], ["الاسم", c => c.name], ["التليفون", c => c.phone], ["عن", c => c.about], ["الشكوى", c => c.body], ["الحالة", c => STATE[c.status]], ["الرد", c => c.reply]]],
   ["البطولات", "SELECT t.*,p.name AS player,p.phone FROM tournaments t LEFT JOIN tournament_players p ON p.tournament_id=t.id WHERE t.place_id=? ORDER BY t.id,p.id", [["البطولة", t => t.title], ["اللعبة", t => t.game], ["الميعاد", t => at(t.starts_at)], ["الاشتراك", t => t.fee], ["الجايزة", t => t.prize], ["المشترك", t => t.player], ["التليفون", t => t.phone]]],
-  ["التقييمات", "SELECT * FROM reviews WHERE place_id=? ORDER BY id", [["الوقت", r => at(r.created_at)], ["الاسم", r => r.author], ["التقييم", r => r.rating], ["التعليق", r => r.comment]]],
+  ["التقييمات", "SELECT * FROM reviews WHERE place_id=? ORDER BY id", [["الوقت", r => at(r.created_at)], ["الاسم", r => r.author], ["التقييم", r => r.rating], ["التعليق", r => r.comment], ["ردك", r => r.reply]]],
   ["الرسايل", "SELECT m.*,cu.name FROM messages m JOIN conversations c ON c.id=m.conversation_id JOIN customers cu ON cu.id=c.customer_id WHERE c.place_id=? ORDER BY m.conversation_id,m.id", [["المحادثة", m => m.conversation_id], ["العميل", m => m.name || "عميل"], ["من", m => m.sender_type === "customer" ? "العميل" : "المكان"], ["الرسالة", m => m.body], ["الوقت", m => at(m.created_at)]]]
 ];
 

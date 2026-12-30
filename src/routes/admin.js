@@ -99,7 +99,7 @@ router.post("/business-applications/:id/decision", wrap((req, res) => {
   res.json({ success: true });
 }));
 
-router.get("/reviews", (_req, res) => res.json(db.prepare(`SELECT r.id,r.author,r.rating,r.comment,r.created_at,${VISITED},p.name AS place_name FROM reviews r JOIN places p ON p.id=r.place_id ORDER BY r.id DESC LIMIT 100`).all()));
+router.get("/reviews", (_req, res) => res.json(db.prepare(`SELECT r.id,r.author,r.rating,r.comment,r.created_at,r.reply,${VISITED},p.name AS place_name FROM reviews r JOIN places p ON p.id=r.place_id ORDER BY r.id DESC LIMIT 100`).all()));
 router.delete("/reviews/:id", (req, res) => { db.prepare("DELETE FROM reviews WHERE id=?").run(req.params.id); res.json({ success: true }); });
 
 module.exports = router;

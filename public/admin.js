@@ -43,7 +43,7 @@ async function placesTab() {
 }
 async function reviews() {
   const rows = await api("GET", "/api/admin/reviews");
-  morph($("#tab"), `<section class="panel lines">${rows.map(r => `<div class="row between"><div><strong>${esc(r.place_name)}</strong> <span class="num">★ ${r.rating}</span> ${r.visited ? `<span class="verified">✓ زيارة مؤكدة</span>` : `<span class="muted small">من غير زيارة مؤكدة</span>`}<p>${esc(r.author)}${r.comment ? `: ${esc(r.comment)}` : ""}</p></div><button class="btn ghost slim" data-review="${r.id}">حذف</button></div>`).join("") || `<p class="muted">مفيش تقييمات.</p>`}</section>`);
+  morph($("#tab"), `<section class="panel lines">${rows.map(r => `<div class="row between"><div><strong>${esc(r.place_name)}</strong> <span class="num">★ ${r.rating}</span> ${r.visited ? `<span class="verified">✓ زيارة مؤكدة</span>` : `<span class="muted small">من غير زيارة مؤكدة</span>`}<p>${esc(r.author)}${r.comment ? `: ${esc(r.comment)}` : ""}</p>${r.reply ? `<p class="muted small">رد المكان: ${esc(r.reply)}</p>` : ""}</div><button class="btn ghost slim" data-review="${r.id}">حذف</button></div>`).join("") || `<p class="muted">مفيش تقييمات.</p>`}</section>`);
 }
 function placeForm(p) {
   openForm({

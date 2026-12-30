@@ -57,7 +57,7 @@ function placeDetails(id) {
   if (!place) return null;
   return {
     ...presentToVisitors(place), rooms: roomsOf(place.id).map(withoutStatus), price_rules: rulesOf(place.id), packages: packagesOf(place.id), coupons: Boolean(db.prepare("SELECT 1 FROM coupons WHERE place_id=?").get(place.id)), photos: photosOf(place.id),
-    reviews: db.prepare(`SELECT r.author,r.rating,r.comment,r.created_at,${VISITED} FROM reviews r WHERE r.place_id=? ORDER BY r.id DESC LIMIT 50`).all(place.id)
+    reviews: db.prepare(`SELECT r.author,r.rating,r.comment,r.created_at,r.reply,${VISITED} FROM reviews r WHERE r.place_id=? ORDER BY r.id DESC LIMIT 50`).all(place.id)
   };
 }
 

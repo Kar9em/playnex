@@ -97,6 +97,7 @@ footer { border-top: 1px solid var(--line); padding: 20px; color: var(--muted); 
 .room.over { border-color: var(--wait); }
 .timer { font-size: 32px; line-height: 1.2; font-weight: 800; direction: ltr; text-align: end; }
 .totals { display: flex; flex-wrap: wrap; gap: 8px 36px; }
+.reply { margin-top: 8px; padding-inline-start: 12px; border-inline-start: 2px solid var(--line); overflow-wrap: anywhere; }
 .badge { font-size: 13px; font-weight: 700; color: var(--muted); }
 .badge.pending, .badge.pending_review, .badge.needs_review { color: var(--wait); }
 .badge.confirmed, .badge.completed, .badge.approved { color: var(--free); }

@@ -1,4 +1,4 @@
-/* Faults and maintenance of the devices, and customers' complaints. dashboard.js opens these. */
+/* Faults and maintenance of the devices, customers' complaints and ratings. dashboard.js opens these. */
 const COMPLAINT = { new: ["جديدة", "pending"], working: ["بتتراجع", "confirmed"], solved: ["اتحلت", ""] };
 const ABOUT = ["المعاملة", "الأجهزة والدراعات", "النضافة", "الحساب والسعر", "الحجز", "حاجة تانية"];
 const complaintForm = (place, customer, done) => openForm({
@@ -10,7 +10,7 @@ const complaintForm = (place, customer, done) => openForm({
 function carePages(page, accounts) {
   const EVERY = [[0, "مرة واحدة"], [7, "كل أسبوع"], [14, "كل أسبوعين"], [30, "كل شهر"], [60, "كل شهرين"], [90, "كل 3 شهور"], [180, "كل 6 شهور"], [365, "كل سنة"]];
   const day = date => cairo({ weekday: "short", day: "numeric", month: "short" }).format(Date.parse(date + "T12:00:00Z"));
-  let care = null, complaints = [];
+  let care = null, complaints = [], reviews = [];
   async function drawCare() {
     care = await api("GET", "/api/owner/care");
     if (page.current() !== "care") return;
@@ -28,6 +28,14 @@ function carePages(page, accounts) {
     if (page.current() !== "complaints") return;
     page.paint(`<section class="panel stack"><h2>شكاوى العملاء</h2><p class="muted">بتوصلك انت بس، والموظفين مش بيشوفوها. ردك بيوصل للعميل إيميل وإشعار.</p><div class="lines">${complaints.map(c => `<div class="stack" style="gap:4px" data-id="${c.id}"><div class="row between"><p><strong>${esc(c.name)}</strong>${c.phone ? ` <a class="ltr" href="tel:${esc(c.phone)}">${esc(c.phone)}</a>` : ""}، ${esc(c.about)}</p><span class="badge ${COMPLAINT[c.status][1]}">${COMPLAINT[c.status][0]}</span></div>
       <p>${esc(c.body)}</p><p class="muted small">${dayAndTime(c.created_at)}</p>${c.reply ? `<p class="small">ردك: ${esc(c.reply)}</p>` : ""}<div><button class="btn ${c.status === "solved" ? "ghost" : ""} slim" data-answer="${c.id}">${c.reply ? "عدّل الرد" : "رد"}</button></div></div>`).join("") || `<p class="muted">مفيش شكاوى. العميل بيبعتها من صفحة مكانك.</p>`}</div></section>`);
+  }
+  async function drawReviews() {
+    const { count, rating, reviews: list } = await api("GET", "/api/owner/reviews");
+    if (page.current() !== "reviews") return;
+    reviews = list;
+    page.paint(`<section class="panel stack"><div class="row between"><h2>تقييمات العملاء</h2>${count ? `<span class="num"><strong>★ ${rating}</strong> <span class="muted small">(${count})</span></span>` : ""}</div><p class="muted">ردك بيظهر تحت التقييم في صفحة مكانك، وكل اللي بيفتحها بيشوفه.</p><div class="lines">${reviews.map(r => `<div class="stack" style="gap:6px" data-id="${r.id}"><p><strong>${esc(r.author)}</strong> <span class="num">★ ${r.rating}</span> ${r.visited ? `<span class="verified">✓ زيارة مؤكدة</span> ` : ""}<span class="muted small">${dayAndTime(r.created_at)}</span></p>
+      ${r.comment ? `<p>${esc(r.comment)}</p>` : `<p class="muted small">من غير تعليق.</p>`}${r.reply ? replyHtml("ردك", r.reply) : ""}${r.changed ? `<p class="small"><span class="badge pending">العميل عدّل تقييمه بعد ردك. راجع الرد لو لسه مناسب.</span></p>` : ""}
+      <div class="row"><button class="btn ${r.reply ? "ghost" : ""} slim" data-review-reply="${r.id}">${r.reply ? "عدّل الرد" : "رد"}</button>${r.reply ? `<button class="btn ghost slim" data-review-clear="${r.id}">شيل الرد</button>` : ""}</div></div>`).join("") || `<p class="muted">لسه مفيش تقييمات. العميل بيقيّم من صفحة مكانك أو من «حجوزاتي».</p>`}</div></section>`);
   }
   const again = message => async () => { await page.reload(); if (page.current() === "care") await drawCare(); if (message) toast(message); };
   const warn = ({ bookings }) => { if (bookings) toast(`فيه ${bookings === 1 ? "حجز مؤكد" : `${bookings} حجوزات مؤكدة`} على الروم دي. كلّم ${bookings === 1 ? "صاحبه" : "أصحابهم"} من «الحجوزات».`, true); };
@@ -55,8 +63,15 @@ function carePages(page, accounts) {
         title: `رد على ${c.name}`, submit: "ابعت الرد", text: c.body, fields: [{ name: "reply", label: "ردك", type: "textarea", wide: true, required: false, value: c.reply, attrs: { maxlength: 600 } }, { name: "status", label: "الحالة", wide: true, value: c.status, options: [["working", "بتتراجع، ولسه هتابعها"], ["solved", "اتحلت"]] }],
         onSubmit: async values => { await api("POST", `/api/owner/complaints/${c.id}`, values); await page.reload(); await drawComplaints(); toast("الرد وصل للعميل."); }
       });
-    } else return false;
+    } else if (d.reviewReply) {
+      const r = reviews.find(x => x.id === Number(d.reviewReply));
+      openForm({
+        title: `رد على ${r.author}`, submit: "انشر الرد", text: `★ ${r.rating}${r.comment ? `، ${r.comment}` : ""}`, fields: [{ name: "reply", label: "ردك (بيظهر لكل الناس)", type: "textarea", wide: true, value: r.reply, attrs: { maxlength: 600, placeholder: "شكراً ليك، مستنيينك تاني" } }],
+        onSubmit: async values => { await api("POST", `/api/owner/reviews/${r.id}`, values); await drawReviews(); toast("ردك ظهر على صفحة مكانك."); }
+      });
+    } else if (d.reviewClear) openForm({ title: "تشيل ردك؟", text: "التقييم نفسه هيفضل زي ما هو.", submit: "شيل الرد", tone: "bad", onSubmit: async () => { await api("POST", `/api/owner/reviews/${d.reviewClear}`, { reply: "" }); await drawReviews(); toast("الرد اتشال."); } });
+    else return false;
     return true;
   }
-  return { drawCare, drawComplaints, click };
+  return { drawCare, drawComplaints, drawReviews, click };
 }

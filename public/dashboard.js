@@ -6,7 +6,7 @@ async function dashboardPage(view) {
   document.title = "لوحة التحكم | Pausa";
   let place = await api("GET", "/api/me"), board = await api("GET", "/api/owner/board"), clockGap = board.now - Date.now(), menu = await api("GET", "/api/owner/menu");
   const staff = Boolean(place.staff);
-  const tabs = staff ? [["today", "النهارده"], ["bookings", "الحجوزات"], ["chats", "الرسايل"], ["shift", "الوردية"], ["care", "الصيانة"]] : [["today", "النهارده"], ["bookings", "الحجوزات"], ["chats", "الرسايل"], ["shift", "الوردية"], ["complaints", "الشكاوى"], ["care", "الصيانة"], ["stock", "البوفيه والمخزون"], ["qr", "QR الطلبات"], ["screen", "شاشة العرض"], ["perks", "الأسعار والولاء"], ["money", "الحسابات"], ["reports", "التقارير"], ["events", "البطولات"], ["history", "السجل"], ["staff", "الموظفين"], ["place", "بيانات المكان"], ["verify", "التوثيق"]];
+  const tabs = staff ? [["today", "النهارده"], ["bookings", "الحجوزات"], ["chats", "الرسايل"], ["shift", "الوردية"], ["care", "الصيانة"]] : [["today", "النهارده"], ["bookings", "الحجوزات"], ["chats", "الرسايل"], ["shift", "الوردية"], ["reviews", "التقييمات"], ["complaints", "الشكاوى"], ["care", "الصيانة"], ["stock", "البوفيه والمخزون"], ["qr", "QR الطلبات"], ["screen", "شاشة العرض"], ["perks", "الأسعار والولاء"], ["money", "الحسابات"], ["reports", "التقارير"], ["events", "البطولات"], ["history", "السجل"], ["staff", "الموظفين"], ["place", "بيانات المكان"], ["verify", "التوثيق"]];
   view.innerHTML = `<div class="stack"><div class="row between"><div class="who" id="who"></div><span id="verification"></span></div><div class="tabs" role="tablist" id="tabs"></div><div id="tab" class="stack"></div></div>`;
   const tab = $("#tab"), pending = () => board.bookings.filter(b => b.status === "pending" && b.start_at > board.now);
   const now = () => Date.now() + clockGap;
@@ -232,7 +232,7 @@ async function dashboardPage(view) {
     };
   }
 
-  const draw = { today: drawToday, bookings: drawBookings, chats: drawChats, qr: qr.drawQr, screen: qr.drawScreen, care: care.drawCare, complaints: care.drawComplaints, perks: perks.drawPerks, shift: team.drawShift, staff: team.drawStaff, stock: accounts.drawStock, money: accounts.drawMoney, reports: accounts.drawReports, events: drawEvents, history: drawHistory, place: drawPlace, verify: drawVerify };
+  const draw = { today: drawToday, bookings: drawBookings, chats: drawChats, qr: qr.drawQr, screen: qr.drawScreen, care: care.drawCare, complaints: care.drawComplaints, reviews: care.drawReviews, perks: perks.drawPerks, shift: team.drawShift, staff: team.drawStaff, stock: accounts.drawStock, money: accounts.drawMoney, reports: accounts.drawReports, events: drawEvents, history: drawHistory, place: drawPlace, verify: drawVerify };
   async function show(key) {
     if (!tabs.some(([known]) => known === key)) key = "today";
     rememberTab(key);
