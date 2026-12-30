@@ -58,13 +58,14 @@ async function render() {
   const path = location.pathname, view = $("#view");
   const place = /^\/place\/(\d+)$/.exec(path), table = /^\/t\/([\w-]+)$/.exec(path);
   $("#back").hidden = path === "/" || Boolean(table);
-  $("#apply").hidden = role === "owner" || !["/", "/tournaments"].includes(path); // elsewhere it would cover the booking buttons
+  $("#backing").hidden = !["/", "/tournaments"].includes(path); // elsewhere it would cover the booking buttons
   if (rendered || !view.children.length) view.innerHTML = `<p class="muted">جاري التحميل...</p>`; // the first page arrives filled in
   rendered = true;
   try {
     if (place) await placePage(view, place[1]);
     else if (table) await tablePage(view, table[1]);
     else if (path === "/tournaments") await tournamentsPage(view);
+    else if (path === "/sponsors") await sponsorsPage(view);
     else if (path === "/jobs") jobsPage(view);
     else if (path === "/account") role === "customer" ? await accountPage(view) : go("/", true);
     else if (path === "/dashboard") role === "owner" ? await dashboardPage(view) : go("/", true);
@@ -109,7 +110,7 @@ async function homePage(view) {
     </form>
     <div class="grid" id="grid" style="margin-top:16px"></div>
     <section class="stack backers" id="backers"></section>`;
-  const backersBox = $("#backers"), drawBackers = () => { if (backers) morph(backersBox, sponsorsHtml(backers)); };
+  const backersBox = $("#backers"), drawBackers = () => { backersBox.hidden = !backers?.length; if (backers?.length) morph(backersBox, sponsorsHtml(backers)); };
   backersBox.onclick = event => { if (event.target.closest("[data-sponsor-us]")) sponsorForm(); };
   drawBackers();
   const cheapest = p => p.rooms.length ? Math.min(...p.rooms.map(r => r.hourly_price)) : Infinity;

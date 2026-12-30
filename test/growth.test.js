@@ -19,6 +19,8 @@ test("sponsors are run by the admin and shown to everyone", async () => {
   assert.deepEqual(shown.map(s => s.name), ["الرسمي", "راعي <1>"]);
   const home = (await guest("GET", "/")).data;
   assert.ok(home.includes("راعي &lt;1&gt;") && !home.includes("مستخبي"));
+  const page = (await guest("GET", "/sponsors")).data;
+  assert.ok(page.includes("الرسمي") && !page.includes("مستخبي"));
   const file = path.join(dir, "uploads", path.basename(shown[0].logo));
   assert.ok(fs.existsSync(file));
   ok(await admin("PUT", `/api/admin/sponsors/${shown[0].id}`, { name: "اسم جديد" }));

@@ -48,6 +48,13 @@ function home() {
   });
 }
 
+function sponsors() {
+  return html({
+    title: "الرعاة | Pausa", description: "رعاة Pausa، منصة حجز مراكز البلايستيشن والكافيهات، وإزاي تبقى راعي.", url: "/sponsors",
+    body: `<section class="lead"><h1>رعاة Pausa</h1></section>${listSponsors().map(s => `<p>${esc(s.name)}</p>`).join("")}`
+  });
+}
+
 function jobs() {
   return html({
     title: "اشتغل معانا | Pausa", description: "قدّم على شغل مع Pausa، منصة حجز مراكز البلايستيشن والكافيهات.", url: "/jobs",
@@ -88,8 +95,8 @@ const personal = () => html({ ...HOME, url: "/", index: false });
 const robots = () => `User-agent: *\nAllow: /\n\nSitemap: ${appBaseUrl}/sitemap.xml\n`;
 function sitemap() {
   const ids = db.prepare("SELECT p.id FROM places p JOIN business_applications b ON b.place_id=p.id AND b.status='approved' WHERE p.suspended=0 ORDER BY p.id").all();
-  const urls = ["/", "/tournaments", "/jobs", ...ids.map(p => `/place/${p.id}`)];
+  const urls = ["/", "/tournaments", "/sponsors", "/jobs", ...ids.map(p => `/place/${p.id}`)];
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map(u => `  <url><loc>${esc(appBaseUrl + u)}</loc></url>`).join("\n")}\n</urlset>\n`;
 }
 
-module.exports = { home, tournaments, jobs, place, missing, personal, robots, sitemap };
+module.exports = { home, tournaments, sponsors, jobs, place, missing, personal, robots, sitemap };

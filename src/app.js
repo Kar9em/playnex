@@ -56,6 +56,7 @@ app.get("/sitemap.xml", (_req, res) => res.type("application/xml").send(seo.site
 app.get("/admin", referrer, (_req, res) => res.sendFile(path.join(config.ROOT, "public", "admin.html")));
 app.get("/", referrer, (_req, res) => res.send(seo.home()));
 app.get("/tournaments", referrer, (_req, res) => res.send(seo.tournaments()));
+app.get("/sponsors", referrer, (_req, res) => res.send(seo.sponsors()));
 app.get("/jobs", referrer, (_req, res) => res.send(seo.jobs()));
 app.get("/place/:id", referrer, (req, res) => { const html = seo.place(req.params.id); res.status(html ? 200 : 404).send(html || seo.missing()); });
 app.get("/tv/:token", (_req, res) => res.sendFile(path.join(config.ROOT, "public", "tv.html")));

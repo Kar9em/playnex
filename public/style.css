@@ -72,7 +72,7 @@ footer { border-top: 1px solid var(--line); padding: 20px; color: var(--muted); 
 .available { color: var(--free); }
 .occupied { color: var(--busy); }
 
-/* Sponsors and the round button to the jobs page */
+/* Sponsors and the round button to their page */
 .backers { margin-top: 48px; }
 .sponsors { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 16px; }
 .sponsor { display: flex; gap: 14px; align-items: center; color: inherit; text-decoration: none; overflow-wrap: anywhere; }
@@ -83,8 +83,8 @@ a.sponsor:hover { border-color: var(--blue); }
 .plate { flex: none; width: 84px; height: 84px; padding: 8px; display: grid; place-items: center; background: #fff; border-radius: 12px; }
 .plate img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
 .main .plate { width: 128px; height: 128px; }
-.round { position: fixed; bottom: 20px; left: 20px; z-index: 4; width: 76px; height: 76px; display: grid; place-content: center; border-radius: 50%; background: #1c66e0; color: #fff; font-size: 15px; font-weight: 800; line-height: 1.35; text-align: center; text-decoration: none; box-shadow: 0 8px 24px #0009; }
-.round:hover { background: #2a74ee; }
+.round { position: fixed; bottom: 20px; right: 20px; z-index: 4; width: 72px; height: 72px; display: grid; place-content: center; border: 3px solid #f9ab2b; border-radius: 50%; background: #17502d; color: #fff; box-shadow: 0 8px 24px #0009; }
+.round:hover { background: #1e6539; }
 body:has(.round:not([hidden])) footer { padding-bottom: 108px; }
 
 /* Place page */
