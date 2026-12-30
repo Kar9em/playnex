@@ -2,6 +2,12 @@
 // Every version in package.json needs an entry here. A version with no items reaches open pages without a message.
 // for: "all", "owner" (people running a place), "staff" (who work for them) or "customer" (also visitors who have not signed in).
 const RELEASES = [
+  { version: "2.22.0", items: [
+    { for: "customer", text: "الصفحة الرئيسية بشكل جديد، وتقدر تدوّر باللي في الروم: خاصة، تكييف، شاشة كبيرة، Netflix أو beIN." },
+    { for: "customer", text: "«فاضي دلوقتي»: شوف الرومات الفاضية قبل ما تنزل، في الأماكن اللي مشغّلة الميزة." },
+    { for: "owner", text: "اختار اللي في كل روم من «تعديل الروم»، وVR بقى في أنواع الأجهزة." },
+    { for: "owner", text: "ورّي العملاء الرومات الفاضية دلوقتي: شغّلها من «بيانات المكان»." }
+  ] },
   { version: "2.21.1", items: [] },
   { version: "2.21.0", items: [
     { for: "customer", text: "عايز تشتغل مع Pausa؟ دوس على «اشتغل معانا» في آخر الصفحة، وابعت طلبك." },

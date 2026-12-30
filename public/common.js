@@ -153,7 +153,7 @@ async function run(button, action) {
 
 function fieldHtml(f) {
   const attrs = `name="${f.name}" ${f.required === false ? "" : "required"} ${Object.entries(f.attrs || {}).map(([k, v]) => `${k}="${esc(v)}"`).join(" ")}`;
-  if (f.type === "checkbox") return `<label class="check wide"><input type="checkbox" name="${f.name}" ${f.value ? "checked" : ""}>${esc(f.label)}</label>`;
+  if (f.type === "checkbox") return `<label class="check ${f.narrow ? "" : "wide"}"><input type="checkbox" name="${f.name}" ${f.value ? "checked" : ""}>${esc(f.label)}</label>`;
   const control = f.options ? `<select ${attrs}>${f.options.map(([v, t]) => `<option value="${esc(v)}" ${String(v) === String(f.value) ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>`
     : f.type === "textarea" ? `<textarea rows="3" ${attrs}>${esc(f.value)}</textarea>`
     : `<input type="${f.type || "text"}" value="${esc(f.value)}" ${attrs}>`;

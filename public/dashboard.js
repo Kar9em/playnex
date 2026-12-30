@@ -145,7 +145,7 @@ async function dashboardPage(view) {
     drawnParts = partsOf(place);
     const locked = place.verification === "approved", off = String(place.closed_days || "").split(",").filter(Boolean);
     tab.innerHTML = `<section class="panel stack"><div class="row between"><h2>الرومات</h2><button class="btn slim" data-add-room>+ روم</button></div>
-        <div class="lines">${place.rooms.map(r => `<div class="row between" data-edit="${r.id}"><div><strong>${esc(r.name)}</strong><p class="muted small">${consoleHtml(r.console_type)}، ${r.console_type === "PC" ? "" : `${r.controllers} دراع، `}${rateText(r)}</p></div><div class="row"><button class="btn ghost slim" data-edit-room>تعديل</button><button class="btn ghost slim" data-delete-room>حذف</button></div></div>`).join("") || `<p class="muted">لسه مفيش رومات.</p>`}</div></section>
+        <div class="lines">${place.rooms.map(r => `<div class="row between" data-edit="${r.id}"><div><strong>${esc(r.name)}</strong><p class="muted small">${consoleHtml(r.console_type)}، ${padless(r) ? "" : `${r.controllers} دراع، `}${rateText(r)}${r.features ? `، ${featureText(r)}` : ""}</p></div><div class="row"><button class="btn ghost slim" data-edit-room>تعديل</button><button class="btn ghost slim" data-delete-room>حذف</button></div></div>`).join("") || `<p class="muted">لسه مفيش رومات.</p>`}</div></section>
       <section class="panel stack"><div class="row between"><h2>عرض على صفحتك</h2><div class="row"><button class="btn slim" data-offer>${place.offer ? "تعديل" : "+ عرض"}</button>${place.offer ? `<button class="btn ghost slim" data-offer-off>شيل العرض</button>` : ""}</div></div>
         ${place.offer ? `${offerHtml(place)}${place.offer_until && place.offer_until < isoDay(now() - 6 * 3600000) ? `<p class="muted small">العرض ده خلص ومش ظاهر للعملاء.</p>` : ""}` : `<p class="muted">اكتب عرض زي «ساعتين والتالتة هدية»، وهيظهر للعملاء على كارت المكان وصفحته.</p>`}</section>
       <section class="panel stack"><h2>الموقع على الخريطة</h2><p class="muted">${place.located ? "موقعك متحدد، ومكانك بيظهر للي بيدوّر على «الأقرب ليا»." : "لسه مش متحدد. وانت في المكان، افتح الصفحة من موبايلك ودوس الزرار، عشان تظهر للي بيدوّر على «الأقرب ليا»."}</p><div><button class="btn ${place.located ? "ghost" : ""} slim" data-locate>${place.located ? "حدّده تاني من هنا" : "أنا في المكان دلوقتي، حدّد موقعي"}</button></div></section>
@@ -157,7 +157,7 @@ async function dashboardPage(view) {
           { name: "governorate", label: "المحافظة", value: place.governorate, options: [["", "اختار"], ...meta.governorates.map(g => [g, g])] }, { name: "area", label: "المنطقة", value: place.area, required: false }, { name: "address", label: "العنوان", value: place.address, required: false },
           { name: "open_time", label: "بيفتح الساعة", type: "time", value: timeValue(place.open_minute) }, { name: "close_time", label: "بيقفل الساعة", type: "time", value: timeValue(place.close_minute) }, { name: "opening_hours", label: "ملاحظة على المواعيد (اختياري)", required: false, value: place.opening_hours }].map(fieldHtml).join("")}
         <div class="wide stack" style="gap:6px"><span class="muted small">أيام الإجازة. لو المكان 24 ساعة، اكتب نفس الساعة في الفتح والقفل.</span><div class="row">${WEEKDAYS.map((d, i) => `<label class="check"><input type="checkbox" name="closed_days" value="${i}" ${off.includes(String(i)) ? "checked" : ""}>${d}</label>`).join("")}</div></div>
-        ${[{ name: "description", label: "وصف المكان", type: "textarea", required: false, wide: true, value: place.description, attrs: { maxlength: 1200 } }, { name: "maps_url", label: "رابط الخريطة", type: "url", required: false, value: place.maps_url, attrs: { dir: "ltr", placeholder: "https://" } }, { name: "social_url", label: "رابط السوشيال", type: "url", required: false, value: place.social_url, attrs: { dir: "ltr", placeholder: "https://" } }, { name: "booking_enabled", label: "استقبل حجوزات من الموقع", type: "checkbox", value: place.booking_enabled }].map(fieldHtml).join("")}
+        ${[{ name: "description", label: "وصف المكان", type: "textarea", required: false, wide: true, value: place.description, attrs: { maxlength: 1200 } }, { name: "maps_url", label: "رابط الخريطة", type: "url", required: false, value: place.maps_url, attrs: { dir: "ltr", placeholder: "https://" } }, { name: "social_url", label: "رابط السوشيال", type: "url", required: false, value: place.social_url, attrs: { dir: "ltr", placeholder: "https://" } }, { name: "booking_enabled", label: "استقبل حجوزات من الموقع", type: "checkbox", value: place.booking_enabled }, { name: "show_free", label: "ورّي العملاء الرومات الفاضية دلوقتي (بتتحسب من الجلسات والحجوزات)", type: "checkbox", value: place.show_free }].map(fieldHtml).join("")}
       </div><div><button class="btn">حفظ البيانات</button></div></form>
       <section class="panel stack"><h2>نسخة احتياطية</h2><p class="muted">كل المتسجل عن مكانك في ملف Excel واحد: الجلسات والحجوزات والحسابات والمخزون والشكك والعملاء. احتفظ بيه عندك، وفيه تليفونات عملاءك فمتبعتوش لحد.</p><div><a class="btn ghost slim" href="/api/owner/backup.xlsx" download>نزّل النسخة</a></div></section>`;
     const dropDraft = keepDraft($("#profile"), "profile");
@@ -165,7 +165,7 @@ async function dashboardPage(view) {
       event.preventDefault();
       const form = new FormData(event.target);
       run($("#profile .btn"), async () => {
-        place = await api("PUT", "/api/place", { ...Object.fromEntries(form), closed_days: form.getAll("closed_days"), booking_enabled: form.has("booking_enabled") });
+        place = await api("PUT", "/api/place", { ...Object.fromEntries(form), closed_days: form.getAll("closed_days"), booking_enabled: form.has("booking_enabled"), show_free: form.has("show_free") });
         dropDraft(); drawHead(); toast("البيانات اتحفظت.");
       });
     };
@@ -190,8 +190,9 @@ async function dashboardPage(view) {
     openForm({
       title: room ? "تعديل الروم" : "روم جديدة",
       fields: [{ name: "name", label: "اسم الروم", value: room?.name, attrs: { maxlength: 60 } }, { name: "hourly_price", label: "سعر الساعة (جنيه)", type: "number", value: room?.hourly_price, attrs: { min: 0, step: "any" } }, { name: "multi_price", label: "سعر ساعة المالتي (اختياري)", type: "number", required: false, value: room?.multi_price, attrs: { min: 0, step: "any" } },
-        { name: "console_type", label: "الجهاز", value: room?.console_type, options: meta.consoles.map(c => [c, CONSOLE(c)]) }, { name: "controllers", label: "عدد الدراعات", type: "number", value: room?.controllers || 2, attrs: { min: 1, max: 8 } }],
-      onSubmit: async values => { await api(room ? "PUT" : "POST", room ? `/api/rooms/${room.id}` : "/api/rooms", values); await refreshMedia(); }
+        { name: "console_type", label: "الجهاز", value: room?.console_type, options: meta.consoles.map(c => [c, CONSOLE(c)]) }, { name: "controllers", label: "عدد الدراعات", type: "number", value: room?.controllers || 2, attrs: { min: 1, max: 8 } },
+        ...Object.entries(FEATURES).map(([key, label]) => ({ name: `has_${key}`, label, type: "checkbox", narrow: true, value: room && featuresOf(room).includes(key) }))],
+      onSubmit: async values => { values.features = Object.keys(FEATURES).filter(key => values[`has_${key}`]); await api(room ? "PUT" : "POST", room ? `/api/rooms/${room.id}` : "/api/rooms", values); await refreshMedia(); }
     });
   }
 

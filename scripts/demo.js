@@ -26,6 +26,10 @@ places.forEach(([name, type, username, governorate, area, open, close, rooms], i
   for (const [room, device, controllers, price] of rooms) roomIds.push(db.prepare("INSERT INTO rooms(place_id,name,console_type,controllers,hourly_price) VALUES(?,?,?,?,?)").run(id, room, device, controllers, price).lastInsertRowid);
   db.prepare("INSERT INTO business_applications(place_id,business_email,phone,address,status) VALUES(?,?,?,?,'approved')").run(id, `${username}@demo.test`, "", "");
 });
+const has = db.prepare("UPDATE rooms SET features=? WHERE id=?");
+["private,ac,screen,netflix", "private,ac", "ac", "", "ac", "", "private,ac,screen,bein", "", "ac"].forEach((features, i) => has.run(features, roomIds[i]));
+db.prepare("UPDATE places SET show_free=1 WHERE id IN (1,3)").run();
+db.prepare("INSERT INTO rooms(place_id,name,console_type,controllers,hourly_price,features) VALUES(3,'روم VR','VR',1,120,'private,ac'),(2,'ركن الـ PC','PC',1,30,'')").run();
 const customer = db.prepare("INSERT INTO customers(contact,contact_type,name,phone) VALUES('customer@demo.test','email','عميل تجريبي','01000000000')").run().lastInsertRowid;
 const nextHour = Math.ceil(now / HOUR) * HOUR;
 const book = (room, name, start, status) => db.prepare("INSERT INTO bookings(code,place_id,room_id,room_name,customer_id,customer_name,customer_phone,start_at,end_at,price,status,created_at) VALUES(?,1,?,?,?,?,'01000000000',?,?,120,?,?)")

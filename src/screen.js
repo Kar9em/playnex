@@ -44,4 +44,4 @@ function screen(place, now = Date.now()) {
   };
 }
 
-module.exports = { newToken, placeOf, screen };
+module.exports = { stateOf, newToken, placeOf, screen };

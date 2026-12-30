@@ -1,9 +1,10 @@
 let role = null;
-let meta = { governorates: [], consoles: [], googleClientId: "" };
+let meta = { governorates: [], consoles: [], googleClientId: "", faq: [] };
 let cleanup = null; // stops the timers of the page being left
 
 const CONSOLE = type => type === "Other" ? "جهاز آخر" : type;
 const consoleHtml = type => `<bdi>${esc(CONSOLE(type))}</bdi>`; // keeps "PS5" and the number after it in reading order
+const padless = room => ["PC", "VR"].includes(room.console_type);
 const MODES = { single: "سنجل", multi: "مالتي" };
 const rateText = r => r.multi_price === null ? `${money(r.hourly_price)} للساعة` : `سنجل ${money(r.hourly_price)}، مالتي ${money(r.multi_price)} للساعة`;
 const offerHtml = p => p.offer ? `<p class="offer"><strong>عرض:</strong> ${esc(p.offer)}${p.offer_until ? ` <span class="small">لحد ${cairo({ day: "numeric", month: "long" }).format(Date.parse(p.offer_until + "T12:00:00Z"))}</span>` : ""}</p>` : "";
@@ -88,38 +89,55 @@ function kilometers(a, b) {
   return 12742 * Math.asin(Math.sqrt(h));
 }
 const distanceText = km => km < 1 ? `على بعد ${Math.max(50, Math.round(km * 20) * 50)} متر` : `على بعد ${km.toLocaleString(LOCALE, { maximumFractionDigits: km < 10 ? 1 : 0 })} كم`;
-const filters = { q: "", type: "", governorate: "", console: "", sort: "new", ...visit.get("filters") };
+const filters = { q: "", type: "", governorate: "", console: "", sort: "new", has: [], free: false, ...visit.get("filters") };
 async function homePage(view) {
   document.title = "Pausa | احجز روم بلايستيشن";
   const sponsors = () => api("GET", "/api/sponsors").catch(() => null); // the places show even if this fails
   let [places, backers] = await Promise.all([api("GET", "/api/places"), sponsors()]), here = visit.get("here"), liked = new Set(role === "customer" ? await api("GET", "/api/customer/favorites").catch(() => []) : []), onlyLiked = liked.size > 0 && Boolean(visit.get("liked"));
   if (filters.sort === "near" && !here) filters.sort = "new";
   const option = (value, label, key) => `<option value="${esc(value)}" ${filters[key] === value ? "selected" : ""}>${esc(label)}</option>`;
-  view.innerHTML = `
-    <section class="lead stack"><h1>اختار مكانك واحجز <span>ميعادك</span></h1><p class="muted">أسعار ومواعيد مراكز البلايستيشن والكافيهات قبل ما تنزل.</p></section>
+  view.innerHTML = `${heroHtml()}
     <form class="stack" id="filters">
       <div class="filters">
         <input class="bare" type="search" name="q" placeholder="اسم المكان أو المنطقة" aria-label="اسم المكان أو المنطقة" value="${esc(filters.q)}">
         <select class="bare" name="type" aria-label="نوع المكان">${option("", "كل الأنواع", "type")}${Object.entries(TYPES).map(([v, l]) => option(v, l, "type")).join("")}</select>
         <select class="bare" name="governorate" aria-label="المحافظة">${option("", "كل المحافظات", "governorate")}${meta.governorates.map(g => option(g, g, "governorate")).join("")}</select>
-        <select class="bare" name="console" aria-label="الجهاز">${option("", "كل الأجهزة", "console")}${meta.consoles.map(c => option(c, CONSOLE(c), "console")).join("")}</select>
         <select class="bare" name="sort" aria-label="الترتيب">${option("new", "الأحدث", "sort")}${option("price", "الأرخص", "sort")}${option("rating", "الأعلى تقييماً", "sort")}${option("near", "الأقرب ليا", "sort")}</select>
       </div>
-      ${liked.size ? `<div><button type="button" class="chip" id="liked" aria-pressed="${onlyLiked}">♥ المفضلة بس</button></div>` : ""}
+      <div class="chips" id="wants"></div>
       <p class="muted" id="count" role="status"></p>
     </form>
     <div class="grid" id="grid" style="margin-top:16px"></div>
+    <div>${afterListHtml()}</div>
     <section class="stack backers" id="backers"></section>`;
+  view.onclick = event => {
+    if (event.target.closest("[data-add-place]")) ownerRegister();
+    if (event.target.closest("[data-see]")) $("#filters").hidden ? $("#grid").scrollIntoView({ block: "center" }) : $("#filters").scrollIntoView();
+  };
   const backersBox = $("#backers"), drawBackers = () => { backersBox.hidden = !backers?.length; if (backers?.length) morph(backersBox, sponsorsHtml(backers)); };
   backersBox.onclick = event => { if (event.target.closest("[data-sponsor-us]")) sponsorForm(); };
   drawBackers();
   const cheapest = p => p.rooms.length ? Math.min(...p.rooms.map(r => r.hourly_price)) : Infinity;
+  /** The rooms that have everything asked for, in one room. */
+  const fitting = p => p.rooms.filter(r => (!filters.console || r.console_type === filters.console) && filters.has.every(key => featuresOf(r).includes(key)) && (!filters.free || p.free_rooms?.includes(r.id)));
+  // Only what some place offers, and what is already chosen, so no button leads to an empty list.
+  function drawWants() {
+    const rooms = places.flatMap(p => p.rooms), chip = (key, value, label, on) => `<button type="button" class="chip" data-want="${key}" data-value="${value}" aria-pressed="${on}">${label}</button>`;
+    morph($("#wants"), [
+      liked.size ? `<button type="button" class="chip" id="liked" aria-pressed="${onlyLiked}">♥ المفضلة بس</button>` : "",
+      filters.free || places.some(p => p.free_rooms) ? chip("free", "", `<i class="dot"></i>فاضي دلوقتي`, filters.free) : "",
+      ...meta.consoles.filter(c => c === filters.console || rooms.some(r => r.console_type === c)).map(c => chip("console", c, consoleHtml(c), filters.console === c)),
+      ...Object.keys(FEATURES).filter(key => filters.has.includes(key) || rooms.some(r => featuresOf(r).includes(key))).map(key => chip("has", key, FEATURES[key], filters.has.includes(key)))
+    ].join(""));
+    $("#filters").hidden = !places.length;
+  }
   const draw = () => {
+    drawWants();
     const words = filters.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const list = places.filter(p => {
       const text = [p.name, p.governorate, p.area, p.address].join(" ").toLowerCase();
       return (!onlyLiked || liked.has(p.id)) && words.every(w => text.includes(w)) && (!filters.type || p.type === filters.type) && (!filters.governorate || p.governorate === filters.governorate) &&
-        (!filters.console || p.rooms.some(r => r.console_type === filters.console));
+        (!(filters.console || filters.has.length || filters.free) || fitting(p).length);
     });
     if (filters.sort === "price") list.sort((a, b) => cheapest(a) - cheapest(b));
     if (filters.sort === "rating") list.sort((a, b) => (b.rating || 0) - (a.rating || 0) || b.review_count - a.review_count);
@@ -127,21 +145,32 @@ async function homePage(view) {
     if (filters.sort === "near") list.sort((a, b) => far(a) - far(b) || 0);
     $("#count").textContent = `عدد الأماكن: ${list.length}`;
     morph($("#grid"), list.map(p => `
-      <a class="panel card" href="/place/${p.id}" data-go>
+      <a class="panel card" href="/place/${p.id}" data-go data-id="${p.id}">
+        <div class="cover">${p.cover ? `<img src="${esc(p.cover)}" alt="" loading="lazy">` : roomArt(p)}${p.free_rooms ? `<span class="tag ${p.free_rooms.length ? "" : "none"}">${freeText(p.free_rooms.length)}</span>` : p.open_now === null ? "" : `<span class="tag ${p.open_now ? "" : "none"}">${p.open_now ? "مفتوح دلوقتي" : "مقفول دلوقتي"}</span>`}</div>
         <div class="who">${logoHtml(p)}<div><h3>${liked.has(p.id) ? `<span class="liked" aria-label="في المفضلة">♥</span> ` : ""}${esc(p.name)}</h3><p class="muted small">${TYPES[p.type]}${p.area || p.governorate ? ` في ${esc([p.area, p.governorate].filter(Boolean).join("، "))}` : ""}</p></div></div>
-        <p class="small">${[p.rooms.length ? devices(p.rooms) : "لسه مفيش رومات", p.open_now === null ? "" : p.open_now ? `<span class="available">مفتوح دلوقتي</span>` : `<span class="occupied">مقفول دلوقتي</span>`, filters.sort === "near" && far(p) < Infinity ? distanceText(far(p)) : ""].filter(Boolean).join("، ")}</p>
+        <p class="small">${[p.rooms.length ? devices(p.rooms) : "لسه مفيش رومات", filters.sort === "near" && far(p) < Infinity ? distanceText(far(p)) : ""].filter(Boolean).join("، ")}</p>
+        ${p.rooms.some(r => r.features) ? `<p class="has">${Object.keys(FEATURES).filter(key => p.rooms.some(r => featuresOf(r).includes(key))).map(key => `<span>${FEATURES[key]}</span>`).join("")}</p>` : ""}
         <div class="row between"><span>${p.rooms.length ? `من <strong class="num">${money(cheapest(p))}</strong> للساعة` : ""}</span><span>${ratingText(p)}</span></div>${offerHtml(p)}
-      </a>`).join("") || `<div class="empty wide">${places.length ? "مفيش مكان بالمواصفات دي. جرّب تشيل فلتر." : "لسه مفيش أماكن موثّقة على Pausa."}</div>`);
+      </a>`).join("") || (places.length ? `<div class="empty wide">مفيش مكان بالمواصفات دي. جرّب تشيل فلتر.</div>` : `<div class="empty wide stack"><h2>أول الأماكن في الطريق</h2><p>لسه مفيش أماكن موثّقة على Pausa.${role === "owner" ? "" : " عندك مكان؟ خلّيه أول واحد يظهر هنا."}</p>${role === "owner" ? "" : `<div><button class="btn" data-add-place>سجّل مكانك</button></div>`}</div>`));
   };
   const form = $("#filters");
-  if ($("#liked")) $("#liked").onclick = ({ target }) => { onlyLiked = !onlyLiked; visit.set("liked", onlyLiked); target.setAttribute("aria-pressed", String(onlyLiked)); draw(); };
+  $("#wants").onclick = ({ target }) => {
+    const chip = target.closest("button"); if (!chip) return;
+    const { want, value } = chip.dataset;
+    if (chip.id === "liked") { onlyLiked = !onlyLiked; visit.set("liked", onlyLiked); }
+    if (want === "free") filters.free = !filters.free;
+    if (want === "console") filters.console = filters.console === value ? "" : value;
+    if (want === "has") filters.has = filters.has.includes(value) ? filters.has.filter(key => key !== value) : [...filters.has, value];
+    visit.set("filters", filters); draw();
+    $(chip.id ? "#liked" : `[data-want="${want}"][data-value="${value}"]`, $("#wants"))?.focus();
+  };
   form.oninput = async () => {
     const sort = form.elements.sort, before = filters.sort;
     if (sort.value === "near" && !here) {
       sort.disabled = true;
       try { here = await whereAmI(); visit.set("here", here); } catch (error) { sort.value = before; toast(error.message, true); } finally { sort.disabled = false; }
     }
-    for (const key of Object.keys(filters)) filters[key] = form.elements[key].value; visit.set("filters", filters); draw();
+    for (const key of ["q", "type", "governorate", "sort"]) filters[key] = form.elements[key].value; visit.set("filters", filters); draw();
   };
   form.onsubmit = event => event.preventDefault();
   draw();
@@ -195,6 +224,7 @@ function placeHtml(p, menu, events, liked) {
       <div class="row">${ratingText(p)}${role === "owner" ? "" : `<button class="btn ghost slim" id="like" aria-pressed="${liked}">${liked ? `<span class="liked">♥</span> في المفضلة` : "♡ ضيف للمفضلة"}</button>`}</div>
     </div>
     ${offerHtml(p)}${p.loyalty_hours ? `<p class="loyal"><strong>نقط الولاء:</strong> ${loyaltyRule(p.loyalty_hours)}. قول رقم تليفونك وانت بتحاسب.</p>` : ""}
+    ${p.free_rooms ? `<p class="freenow ${p.free_rooms.length ? "" : "none"}"><strong>${freeText(p.free_rooms.length)}</strong>${p.free_rooms.length ? `: ${p.rooms.filter(r => p.free_rooms.includes(r.id)).map(r => esc(r.name)).join("، ")}` : ""}</p>` : ""}
     ${p.photos.length ? `<div class="photos" tabindex="0" aria-label="صور المكان">${p.photos.map((x, i) => `<img src="${esc(x.url)}" alt="${esc(p.name)}، صورة ${i + 1}" loading="lazy">`).join("")}</div>` : ""}
     <div class="split">
       <section class="panel stack" id="booking" data-keep></section>
@@ -212,7 +242,7 @@ function placeHtml(p, menu, events, liked) {
 
 /** Fills box and returns what updates the free times, or nothing when the place can't be booked here. */
 async function bookingPanel(box, p) {
-  const roomLine = r => `<div class="row between"><div><strong>${esc(r.name)}</strong><p class="muted small">${consoleHtml(r.console_type)}${r.console_type === "PC" ? "" : `، ${r.controllers === 1 ? "دراع واحد" : r.controllers === 2 ? "دراعين" : r.controllers + " دراعات"}`}</p></div><span class="num">${rateText(r)}</span></div>`;
+  const roomLine = r => `<div class="row between"><div><strong>${esc(r.name)}</strong><p class="muted small">${consoleHtml(r.console_type)}${padless(r) ? "" : `، ${r.controllers === 1 ? "دراع واحد" : r.controllers === 2 ? "دراعين" : r.controllers + " دراعات"}`}</p>${r.features ? `<p class="has">${featuresOf(r).map(key => `<span>${FEATURES[key]}</span>`).join("")}</p>` : ""}</div><span class="num">${rateText(r)}</span></div>`;
   box.innerHTML = `<h2>الرومات</h2><div class="lines">${p.rooms.map(roomLine).join("") || `<p class="muted">المكان لسه ما ضافش رومات.</p>`}</div>${p.price_rules.length ? `<div class="small"><p class="muted">السعر بيتغير حسب الوقت:</p>${p.price_rules.map(r => `<p><strong>${esc(r.name)}</strong>، ${ruleText(r)}</p>`).join("")}</div>` : ""}`;
   if (!p.rooms.length || role === "owner") return;
   let days;

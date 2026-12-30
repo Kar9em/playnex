@@ -5,6 +5,7 @@ const db = require("./db");
 const { ROOT, appBaseUrl } = require("./config");
 const { listPlaces, placeDetails } = require("./places");
 const { listSponsors } = require("./sponsors");
+const faq = require("./faq");
 const { escapeHtml: esc } = require("./util");
 
 const TEMPLATE = fs.readFileSync(path.join(ROOT, "public", "index.html"), "utf8");
@@ -42,9 +43,10 @@ function home() {
   const places = listPlaces(), sponsors = listSponsors();
   return html({
     ...HOME, url: "/",
-    data: { "@context": "https://schema.org", "@type": "WebSite", name: "Pausa", alternateName: "باوزا", url: `${appBaseUrl}/`, inLanguage: "ar" },
-    body: `<section class="lead stack"><h1>اختار مكانك واحجز <span>ميعادك</span></h1><p class="muted">أسعار ومواعيد مراكز البلايستيشن والكافيهات قبل ما تنزل.</p></section>
-    <div class="grid">${places.map(p => `<a class="panel card" href="/place/${p.id}"><h3>${esc(p.name)}</h3><p class="muted small">${esc(summary(p))}</p><p>${priceText(p)}</p></a>`).join("")}</div>${sponsors.length ? `<h2>رعاة Pausa</h2><p>${sponsors.map(s => esc(s.name)).join("، ")}</p>` : ""}`
+    data: [{ "@context": "https://schema.org", "@type": "WebSite", name: "Pausa", alternateName: "باوزا", url: `${appBaseUrl}/`, inLanguage: "ar" },
+      { "@context": "https://schema.org", "@type": "FAQPage", mainEntity: faq.map(f => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })) }],
+    body: `<section class="lead stack"><h1>احجز الروم <span>قبل ما تنزل</span></h1><p class="muted">شوف أسعار ومواعيد مراكز البلايستيشن والكافيهات، واعرف الروم فيها إيه، واحجزها من موبايلك.</p></section>
+    <div class="grid">${places.map(p => `<a class="panel card" href="/place/${p.id}"><h3>${esc(p.name)}</h3><p class="muted small">${esc(summary(p))}</p><p>${priceText(p)}</p></a>`).join("")}</div>${sponsors.length ? `<h2>رعاة Pausa</h2><p>${sponsors.map(s => esc(s.name)).join("، ")}</p>` : ""}<h2>أسئلة بتتسأل كتير</h2>${faq.map(f => `<h3>${esc(f.q)}</h3><p>${esc(f.a)}</p>`).join("")}`
   });
 }
 

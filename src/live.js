@@ -42,6 +42,8 @@ function changed(place, hidden = false) {
 // Signing in and codes change nothing that a page shows.
 const SILENT = /\/(login|logout|google|forgot|reset|quote|analyze|request-code|verify-code|request-email-code|verify-email-code)$|^\/customer\/(push|favorites|waitlist)(\/|$)/;
 const HIDDEN = /^\/(chat|requests|complaints|customer\/conversations|sessions|table|owner\/(entries|purchases|sales|counts|debts|staff|shift|loyalty\/adjust|qr|package-sales|upkeep|complaints))(\/|$)/;
+// These free a room, which the public pages of a place that shows its free rooms must hear about.
+const FREES = /^\/sessions\/\d+\/(end|move)$/, showsFree = db.prepare("SELECT 1 FROM places WHERE id=? AND show_free=1");
 /** Announces every successful write. A route whose place is in neither the session nor the body sets res.locals.placeId. */
 function announce(req, res, next) {
   const { path: url } = req;
@@ -49,7 +51,7 @@ function announce(req, res, next) {
   res.on("finish", () => {
     if (res.statusCode >= 400) return;
     const place = url.startsWith("/admin/") ? null : res.locals.placeId || req.session?.placeId || Number(req.body?.placeId) || null;
-    try { changed(place, HIDDEN.test(url)); } catch (error) { console.error("Live update:", error.message); }
+    try { changed(place, HIDDEN.test(url) && !(FREES.test(url) && showsFree.get(place))); } catch (error) { console.error("Live update:", error.message); }
   });
   next();
 }

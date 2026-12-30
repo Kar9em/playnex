@@ -2,7 +2,7 @@ const router = require("express").Router();
 const bcrypt = require("bcryptjs");
 const db = require("../db");
 const { isDuplicate } = require("../sqlite");
-const { GOVERNORATES, CONSOLES, ROOM_FIELDS, rateOf, ownerPlace } = require("../places");
+const { GOVERNORATES, CONSOLES, FEATURES, ROOM_FIELDS, rateOf, ownerPlace } = require("../places");
 const { HOLDING } = require("../bookings");
 const { MINUTE, DAY, isDate, businessDate } = require("../time");
 const { sendCode, checkCode } = require("../codes");
@@ -103,9 +103,9 @@ router.put("/place", owner, wrap((req, res) => {
   const closed = (Array.isArray(b.closed_days) ? b.closed_days : []).map(Number).filter(d => d >= 0 && d <= 6);
   if (closed.length > 6) fail(400, "لازم المكان يفتح يوم واحد على الأقل.");
   try {
-    db.prepare("UPDATE places SET name=?,phone=?,secondary_phone=?,governorate=?,area=?,address=?,description=?,opening_hours=?,open_minute=?,close_minute=?,closed_days=?,booking_enabled=?,maps_url=?,social_url=? WHERE id=?")
+    db.prepare("UPDATE places SET name=?,phone=?,secondary_phone=?,governorate=?,area=?,address=?,description=?,opening_hours=?,open_minute=?,close_minute=?,closed_days=?,booking_enabled=?,show_free=?,maps_url=?,social_url=? WHERE id=?")
       .run(name, phone, secondary, clean(b.governorate), clean(b.area).slice(0, 60), clean(b.address).slice(0, 300), clean(b.description).slice(0, 1200), clean(b.opening_hours).slice(0, 200),
-        open, close, closed.join(","), b.booking_enabled ? 1 : 0, clean(b.maps_url), clean(b.social_url), id);
+        open, close, closed.join(","), b.booking_enabled ? 1 : 0, b.show_free ? 1 : 0, clean(b.maps_url), clean(b.social_url), id);
   } catch (error) {
     if (isDuplicate(error)) fail(409, "رقم الهاتف مستخدم في حساب تاني.");
     throw error;
@@ -150,6 +150,7 @@ const ownRoom = req => db.prepare("SELECT * FROM rooms WHERE id=? AND place_id=?
 const openSession = roomId => db.prepare("SELECT * FROM play_sessions WHERE room_id=? AND ended_at IS NULL").get(roomId);
 function readRoom(input, base) {
   const room = { ...base, ...Object.fromEntries(["name", "hourly_price", "multi_price", "status", "console_type", "controllers"].filter(k => input[k] !== undefined).map(k => [k, input[k]])) };
+  if (Array.isArray(input.features)) room.features = FEATURES.filter(f => input.features.includes(f)).join(",");
   room.name = clean(room.name).slice(0, 60); room.controllers = Number(room.controllers);
   room.hourly_price = clean(room.hourly_price) === "" ? NaN : Number(room.hourly_price);
   room.multi_price = clean(room.multi_price) === "" ? null : Number(room.multi_price);
@@ -159,14 +160,14 @@ function readRoom(input, base) {
   return room;
 }
 router.post("/rooms", owner, wrap((req, res) => {
-  const r = readRoom(req.body, { status: "available", console_type: "PS5", controllers: 2 });
-  const id = db.prepare("INSERT INTO rooms(place_id,name,console_type,controllers,hourly_price,multi_price,status) VALUES(?,?,?,?,?,?,?)").run(req.session.placeId, r.name, r.console_type, r.controllers, r.hourly_price, r.multi_price, r.status).lastInsertRowid;
+  const r = readRoom(req.body, { status: "available", console_type: "PS5", controllers: 2, features: "" });
+  const id = db.prepare("INSERT INTO rooms(place_id,name,console_type,controllers,hourly_price,multi_price,status,features) VALUES(?,?,?,?,?,?,?,?)").run(req.session.placeId, r.name, r.console_type, r.controllers, r.hourly_price, r.multi_price, r.status, r.features).lastInsertRowid;
   res.status(201).json(db.prepare(`SELECT ${ROOM_FIELDS} FROM rooms WHERE id=?`).get(id));
 }));
 router.put("/rooms/:id", team, wrap((req, res) => {
   const old = ownRoom(req), r = readRoom(req.session.staffId ? { status: req.body.status } : req.body, old); // staff only mark a room busy or free
   if (r.status === "available" && openSession(old.id)) fail(409, "الروم فيها جلسة شغالة. انهي الجلسة الأول.");
-  db.prepare("UPDATE rooms SET name=?,console_type=?,controllers=?,hourly_price=?,multi_price=?,status=? WHERE id=?").run(r.name, r.console_type, r.controllers, r.hourly_price, r.multi_price, r.status, old.id);
+  db.prepare("UPDATE rooms SET name=?,console_type=?,controllers=?,hourly_price=?,multi_price=?,status=?,features=? WHERE id=?").run(r.name, r.console_type, r.controllers, r.hourly_price, r.multi_price, r.status, r.features, old.id);
   res.json(db.prepare(`SELECT ${ROOM_FIELDS} FROM rooms WHERE id=?`).get(old.id));
 }));
 router.delete("/rooms/:id", owner, wrap((req, res) => {

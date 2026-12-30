@@ -2,9 +2,10 @@ const router = require("express").Router();
 const { listPlaces, listedPlace, placeDetails, GOVERNORATES, CONSOLES } = require("../places");
 const { bookableDays, slots, readRequest, together } = require("../bookings");
 const { CLIENT_ID } = require("../google");
+const faq = require("../faq");
 const { fail, wrap } = require("../util");
 
-router.get("/meta", (_req, res) => res.json({ governorates: GOVERNORATES, consoles: CONSOLES, googleClientId: CLIENT_ID }));
+router.get("/meta", (_req, res) => res.json({ governorates: GOVERNORATES, consoles: CONSOLES, googleClientId: CLIENT_ID, faq }));
 router.get("/places", (_req, res) => res.json(listPlaces()));
 router.get("/places/:id", wrap((req, res) => res.json(placeDetails(req.params.id) || fail(404, "المكان غير موجود."))));
 router.get("/places/:id/availability", wrap((req, res) => {

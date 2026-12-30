@@ -278,6 +278,8 @@ ensureColumn("rooms", "qr_token", "TEXT"); // the secret in the table's QR link;
 // What the owner answers under a rating. A rating changed after that keeps the answer, and the owner is told.
 ensureColumn("reviews", "reply", "TEXT NOT NULL DEFAULT ''");
 ensureColumn("reviews", "replied_at", "INTEGER");
+ensureColumn("rooms", "features", "TEXT NOT NULL DEFAULT ''"); // what the room has, from FEATURES in places.js, with commas between
+ensureColumn("places", "show_free", "INTEGER NOT NULL DEFAULT 0"); // whether visitors see which rooms are free right now
 ensureColumn("bookings", "reminded", "INTEGER NOT NULL DEFAULT 0");
 ensureColumn("places", "lat", "REAL"); // set by the owner standing at the place; empty: taken from the map link when it has them
 ensureColumn("places", "lng", "REAL");
