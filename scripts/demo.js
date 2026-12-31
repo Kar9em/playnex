@@ -53,6 +53,13 @@ for (let day = 0; day < 20; day++) for (let n = 0; n < 2 + day % 3; n++) {
   const id = played.run(roomIds[room], places[0][7][room][0], end - hours * HOUR, end, hours * 60, food, hours * 60 + food).lastInsertRowid;
   ordered.run(id, 3, "بيبسي", 20, 1 + n % 2, 12);
 }
+// Customers known by their number: a regular, one who stopped coming, and one who missed a booking.
+const guestAt = db.prepare("INSERT INTO play_sessions(place_id,room_id,room_name,hourly_price,started_at,ended_at,time_amount,items_amount,total,guest_phone) VALUES(1,?,'روم 2',80,?,?,160,0,160,?)");
+for (const [phone, name, days] of [["01000000021", "عميل دايم", [1, 4, 8, 15, 22]], ["01000000022", "عميل غايب", [45, 52]]]) {
+  for (const day of days) guestAt.run(roomIds[1], now - day * 24 * HOUR, now - day * 24 * HOUR + 2 * HOUR, phone);
+  db.prepare("INSERT INTO loyalty_members(place_id,phone,name) VALUES(1,?,?)").run(phone, name);
+}
+book(roomIds[1], "عميل تجريبي", nextHour - 96 * HOUR, "no_show");
 for (const [kind, category, amount, note, days] of [["expense", "إيجار", 3000, "", 15], ["expense", "كهرباء", 450, "", 6], ["expense", "مرتبات", 800, "وردية الأسبوع", 2], ["income", "اشتراكات بطولات", 400, "بطولة تجريبية", 3]]) entry.run(kind, category, amount, note, addDays(today, -days));
 for (const [id, name, qty, total, days] of [[3, "بيبسي", 48, 576, 9], [4, "شيبسي", 24, 216, 4], [6, "سكر", 5, 160, 4]]) db.prepare("INSERT INTO purchases(place_id,item_id,item_name,supplier,qty,total,on_date) VALUES(1,?,?,'مورّد تجريبي',?,?,?)").run(id, name, qty, total, addDays(today, -days));
 db.prepare("INSERT INTO tournaments(place_id,title,game,starts_at,fee,prize,max_players) VALUES(1,'بطولة تجريبية','لعبة كورة',?,50,'جايزة تجريبية',16)").run(nextHour + 72 * HOUR);

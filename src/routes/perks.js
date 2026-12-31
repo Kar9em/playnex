@@ -1,10 +1,11 @@
-// Prices that follow the clock, and the loyalty hours.
+// Prices that follow the clock, the loyalty hours, and the list of customers.
 const router = require("express").Router();
 const db = require("../db");
 const { rulesOf, overlap } = require("../pricing");
 const loyalty = require("../loyalty");
 const packages = require("../packages");
 const coupons = require("../coupons");
+const guests = require("../guests");
 const { isDuplicate } = require("../sqlite");
 const { nameOf, readPaid, openShift } = require("../shifts");
 const { businessDate, isDate } = require("../time");
@@ -16,6 +17,7 @@ const minute = value => { const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(clean(val
 router.get("/owner/perks", owner, (req, res) => res.json({
   rules: rulesOf(req.session.placeId), loyalty_hours: db.prepare("SELECT loyalty_hours AS n FROM places WHERE id=?").get(req.session.placeId).n, members: loyalty.membersOf(req.session.placeId), packages: packages.listOf(req.session.placeId), sold: packages.soldAt(req.session.placeId), coupons: coupons.listOf(req.session.placeId)
 }));
+router.get("/owner/guests", owner, (req, res) => res.json(guests.listOf(req.session.placeId)));
 router.post("/owner/price-rules", owner, wrap((req, res) => {
   const b = req.body, days = [...new Set((Array.isArray(b.days) ? b.days : []).map(Number))].filter(d => Number.isInteger(d) && d >= 0 && d <= 6).sort();
   const amount = Math.round(readNumber(b.percent, "اكتب النسبة من 1 لـ 200.", { min: 1, max: 200 })), percent = b.way === "less" ? -amount : amount;
