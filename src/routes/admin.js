@@ -5,6 +5,7 @@ const bcrypt = require("bcryptjs");
 const db = require("../db");
 const { isDuplicate } = require("../sqlite");
 const { VISITED } = require("../places");
+const { DESK } = require("../bookings");
 const { staffNamed } = require("../staff");
 const { decide } = require("./business");
 const { startAnalysis, analysisOf } = require("../ai");
@@ -29,7 +30,7 @@ router.get("/overview", (_req, res) => res.json(db.prepare(`SELECT
   (SELECT COUNT(*) FROM places p JOIN business_applications b ON b.place_id=p.id AND b.status='approved' WHERE p.suspended=0) AS live,
   (SELECT COUNT(*) FROM business_applications WHERE status IN ('pending_review','needs_review')) AS waiting,
   (SELECT COUNT(*) FROM contact_requests WHERE done=0) AS requests,
-  (SELECT COUNT(*) FROM customers) AS customers,
+  (SELECT COUNT(*) FROM customers WHERE contact<>'${DESK}') AS customers,
   (SELECT COUNT(*) FROM bookings WHERE created_at>?) AS bookings_week`).get(Date.now() - 7 * 86400000)));
 
 router.get("/places", (_req, res) => res.json(db.prepare(`SELECT p.id,p.name,p.type,p.username,p.email,p.phone,p.governorate,p.area,p.suspended,p.created_at,b.status AS verification,

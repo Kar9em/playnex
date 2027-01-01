@@ -2,6 +2,10 @@
 // Every version in package.json needs an entry here. A version with no items reaches open pages without a message.
 // for: "all", "owner" (people running a place), "staff" (who work for them) or "customer" (also visitors who have not signed in).
 const RELEASES = [
+  { version: "2.23.0", items: [
+    { for: "owner", text: "حجز بالتليفون: حد كلمك يحجز؟ سجّله من «الحجوزات»، والميعاد يتقفل على الموقع ومحدش ياخده." },
+    { for: "staff", text: "حد كلمك يحجز؟ سجّله من «الحجوزات»، والميعاد يتقفل على الموقع." }
+  ] },
   { version: "2.22.0", items: [
     { for: "owner", text: "العملاء: مين بييجي أكتر، وآخر مرة جه، ومين غاب من شهر، ومين بيحجز وما بيحضرش. تكلمه بضغطة." }
   ] },

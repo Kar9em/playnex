@@ -25,7 +25,7 @@ function record(session, { phone, name, minutes, gift }) {
   if (gift && !lookup(session.place_id, phone).gifts) fail(409, "العميل ده لسه ملوش ساعة هدية.");
   const { id, customer_id } = member(session.place_id, phone, name);
   // The account sees its hours here only after the place met that number's owner on a booking.
-  const booking = session.booking_id && !customer_id && db.prepare("SELECT customer_id,customer_phone FROM bookings WHERE id=?").get(session.booking_id);
+  const booking = session.booking_id && !customer_id && db.prepare("SELECT customer_id,customer_phone FROM bookings WHERE id=? AND by_place=0").get(session.booking_id);
   if (booking && localPhone(booking.customer_phone) === phone) db.prepare("UPDATE loyalty_members SET customer_id=? WHERE id=?").run(booking.customer_id, id);
   if (gift) add(id, "gift", -hours * 60, session.id);
   const earned = Math.max(0, minutes - (gift ? 60 : 0));

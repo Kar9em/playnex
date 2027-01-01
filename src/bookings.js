@@ -74,6 +74,17 @@ const create = db.transaction((place, customerId, input, { code: coupon, ...gues
   const group = rooms.length > 1 ? crypto.randomBytes(6).toString("hex") : null;
   return rooms.map((room, i) => reserve(place, customerId, { ...input, room }, { ...guest, coupon: i ? "" : coupon, group }));
 });
+// Every booking row needs an account. Those the place writes down share this one, which nobody can sign in to: it is not an email.
+const DESK = "phone-bookings";
+const deskAccount = () => {
+  db.prepare("INSERT OR IGNORE INTO customers(contact,contact_type) VALUES(?,'phone')").run(DESK);
+  return db.prepare("SELECT id FROM customers WHERE contact=?").get(DESK).id;
+};
+/** A booking the place takes itself, by phone or at the door. It is confirmed at once, and nobody is notified. */
+const take = db.transaction((place, input, guest) => {
+  const { id } = reserve(place, deskAccount(), input, { ...guest, coupon: "", group: null });
+  return db.prepare("UPDATE bookings SET status='confirmed',by_place=1,reminded=1 WHERE id=? RETURNING *").get(id);
+});
 /** The other rooms at a chosen time, for a group. */
 function together(place, input) {
   const { room, date, hours } = readRequest(place, input), start = Number(input.start);
@@ -81,4 +92,4 @@ function together(place, input) {
     .map(r => ({ id: r.id, name: r.name, slot: slots(place, r, date, hours).find(s => s.start === start) })).filter(r => r.slot?.free).map(({ slot, ...r }) => ({ ...r, price: slot.price, multi: slot.multi ?? null }));
 }
 
-module.exports = { busyRanges, HOLDING, DAYS_AHEAD, bookableDays, slots, readRequest, create, together };
+module.exports = { busyRanges, HOLDING, DAYS_AHEAD, bookableDays, slots, readRequest, create, take, together, DESK };

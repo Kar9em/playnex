@@ -10,8 +10,8 @@ async function dashboardPage(view) {
   view.innerHTML = `<div class="stack"><div class="row between"><div class="who" id="who"></div><span id="verification"></span></div><div class="tabs" role="tablist" id="tabs"></div><div id="tab" class="stack"></div></div>`;
   const tab = $("#tab"), pending = () => board.bookings.filter(b => b.status === "pending" && b.start_at > board.now);
   const now = () => Date.now() + clockGap;
-  const page = { paint, now, staff, current: () => dashboardTab, shift: () => board.shift, menu: () => menu, packages: () => board.packages, refreshMenu: async () => { menu = await api("GET", "/api/owner/menu"); }, reload: () => reload(), redraw: () => draw[dashboardTab]() };
-  const accounts = accountPages(page), team = teamPages(page, accounts), perks = perkPages(page), care = carePages(page, accounts), guests = guestPages(page), qr = qrPages(page, () => place);
+  const page = { paint, now, staff, rooms: () => board.rooms, current: () => dashboardTab, shift: () => board.shift, menu: () => menu, packages: () => board.packages, refreshMenu: async () => { menu = await api("GET", "/api/owner/menu"); }, reload: () => reload(), redraw: () => draw[dashboardTab]() };
+  const accounts = accountPages(page), team = teamPages(page, accounts), perks = perkPages(page), care = carePages(page, accounts), guests = guestPages(page), calls = phoneBookings(page), qr = qrPages(page, () => place);
 
   // The first drawing of a tab fills it, and later ones change only what is new in it.
   let painted = false;
@@ -111,12 +111,12 @@ async function dashboardPage(view) {
     const buttons = live ? `<span class="badge confirmed">بيلعب دلوقتي</span>` : b.status === "pending" ? (started ? `<span class="badge">الميعاد عدى من غير رد</span>` : `<button class="btn good slim" data-act="confirm">${friends > 1 ? "تأكيد الكل" : "تأكيد"}</button><button class="btn ghost slim" data-act="reject">${friends > 1 ? "رفض الكل" : "رفض"}</button>`)
       : `${started || b.start_at - now() < 1800000 ? `<button class="btn slim" data-act="start">وصل، ابدأ الجلسة</button>` : ""}${started ? `<button class="btn ghost slim" data-act="complete">تم من غير عدّاد</button><button class="btn ghost slim" data-act="no_show">ما حضرش</button>` : `<button class="btn ghost slim" data-act="cancel">إلغاء</button>`}`;
     const whatsapp = b.status === "confirmed" ? ` <a href="${esc(whatsappLink(b.customer_phone, `أهلاً ${b.customer_name}، حجزك في ${place.name} مؤكد: ${b.room_name}، ${dayAndTime(b.start_at)}. كود الحجز ${b.code}`))}" target="_blank" rel="noopener">واتساب</a>` : "";
-    return `<div class="row between" data-booking="${b.id}"><div><p><strong>${esc(b.customer_name)}</strong> <a class="ltr" href="tel:${esc(b.customer_phone)}">${esc(b.customer_phone)}</a>${whatsapp}</p><p>${esc(b.room_name)}${b.mode === "multi" ? " (مالتي)" : ""}${friends > 1 ? ` <span class="badge">حجز جماعي، ${friends} رومات</span>` : ""}، ${dayAndTime(b.start_at)} لحد ${clock(b.end_at)}</p><p class="muted small">${money(b.price)}، كود <span class="ltr">${esc(b.code)}</span>${b.note ? `، ${esc(b.note)}` : ""}</p></div><div class="row">${buttons}</div></div>`;
+    return `<div class="row between" data-booking="${b.id}"><div><p><strong>${esc(b.customer_name)}</strong> <a class="ltr" href="tel:${esc(b.customer_phone)}">${esc(b.customer_phone)}</a>${whatsapp}</p><p>${esc(b.room_name)}${b.mode === "multi" ? " (مالتي)" : ""}${b.by_place ? ` <span class="badge">بالتليفون</span>` : ""}${friends > 1 ? ` <span class="badge">حجز جماعي، ${friends} رومات</span>` : ""}، ${dayAndTime(b.start_at)} لحد ${clock(b.end_at)}</p><p class="muted small">${money(b.price)}، كود <span class="ltr">${esc(b.code)}</span>${b.note ? `، ${esc(b.note)}` : ""}</p></div><div class="row">${buttons}</div></div>`;
   }
   function drawBookings() {
     const waiting = pending(), rest = board.bookings.filter(b => b.status === "confirmed");
     paint(`<section class="panel stack"><h2>مستنية ردك</h2><div class="lines">${waiting.map(bookingRow).join("") || `<p class="muted">مفيش طلبات جديدة.</p>`}</div></section>
-      <section class="panel stack"><h2>حجوزات مؤكدة</h2><div class="lines">${rest.map(bookingRow).join("") || `<p class="muted">مفيش حجوزات مؤكدة جاية.</p>`}</div></section>`);
+      <section class="panel stack"><div class="row between"><h2>حجوزات مؤكدة</h2><button class="btn slim" data-call>+ حجز بالتليفون</button></div><div class="lines">${rest.map(bookingRow).join("") || `<p class="muted">مفيش حجوزات مؤكدة جاية.</p>`}</div></section>`);
   }
   async function drawChats() {
     const list = await api("GET", "/api/owner/conversations");
@@ -259,13 +259,13 @@ async function dashboardPage(view) {
     if (!button) return;
     const room = board.rooms.find(r => r.id === Number(hit("[data-room]")?.dataset.room)), d = button.dataset;
     if (d.tab) return run(null, () => show(d.tab));
-    if (accounts.click(button) || team.click(button) || perks.click(button) || qr.click(button) || care.click(button) || guests.click(button)) return;
+    if (accounts.click(button) || team.click(button) || perks.click(button) || qr.click(button) || care.click(button) || guests.click(button) || calls.click(button)) return;
     if (d.orderAct) return act(button, "POST", `/api/owner/orders/${d.id}/${d.orderAct}`).then(done => { if (done && d.orderAct === "accept") toast(done.on_session ? "الطلب نزل على حساب الجلسة." : "الطلب اتقبل واتسجل بيع كاش."); });
     if (d.chat) return openChat(Number(d.chat), "owner", d.title, () => { drawChats().catch(() => {}); reload().catch(() => {}); });
     if (d.act) {
-      const id = hit("[data-booking]").dataset.booking, go = () => act(button, "POST", `/api/owner/bookings/${id}/${d.act}`);
+      const id = hit("[data-booking]").dataset.booking, called = board.bookings.find(b => b.id === Number(id))?.by_place, go = () => act(button, "POST", `/api/owner/bookings/${id}/${d.act}`);
       if (!["reject", "cancel", "no_show"].includes(d.act)) return go();
-      return openForm({ title: { reject: "ترفض طلب الحجز؟", cancel: "تلغي الحجز المؤكد؟", no_show: "العميل ما حضرش؟" }[d.act], text: { reject: "العميل هيشوف الرد في «حجوزاتي».", cancel: "العميل هيوصله إيميل بالإلغاء.", no_show: "" }[d.act], submit: "أيوه", tone: "bad", onSubmit: async () => { await api("POST", `/api/owner/bookings/${id}/${d.act}`); await reload(); } });
+      return openForm({ title: { reject: "ترفض طلب الحجز؟", cancel: "تلغي الحجز المؤكد؟", no_show: "العميل ما حضرش؟" }[d.act], text: { reject: "العميل هيشوف الرد في «حجوزاتي».", cancel: called ? "الحجز ده بالتليفون، فالموقع مش هيبلغ العميل. كلّمه انت." : "العميل هيوصله إيميل بالإلغاء.", no_show: "" }[d.act], submit: "أيوه", tone: "bad", onSubmit: async () => { await api("POST", `/api/owner/bookings/${id}/${d.act}`); await reload(); } });
     }
     if (d.arrived) return act(button, "POST", `/api/owner/bookings/${d.arrived}/start`);
     if (d.toggle) return act(button, "PUT", `/api/rooms/${room.id}`, { status: d.toggle });

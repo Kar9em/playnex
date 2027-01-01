@@ -3,7 +3,7 @@ const bcrypt = require("bcryptjs");
 const db = require("../db");
 const { isDuplicate } = require("../sqlite");
 const { GOVERNORATES, CONSOLES, ROOM_FIELDS, rateOf, ownerPlace } = require("../places");
-const { HOLDING } = require("../bookings");
+const { HOLDING, bookableDays, slots, readRequest, take } = require("../bookings");
 const { MINUTE, DAY, isDate, businessDate } = require("../time");
 const { sendCode, checkCode } = require("../codes");
 const { tellCustomer, ownerSeen } = require("../notify");
@@ -186,7 +186,7 @@ function bill(session, now = Date.now()) {
   const items = itemsOf(session.id).reduce((sum, item) => sum + item.price * item.qty, 0);
   return { minutes, time_amount: time, items_amount: items, total: time + items };
 }
-const BOOKING_FIELDS = "id,code,room_id,room_name,customer_name,customer_phone,start_at,end_at,price,mode,note,status,group_id";
+const BOOKING_FIELDS = "id,code,room_id,room_name,customer_name,customer_phone,start_at,end_at,price,mode,note,status,group_id,by_place";
 /** Everything the daily board shows, in one request that the page repeats. */
 router.get("/owner/board", team, (req, res) => {
   const place = req.session.placeId, now = Date.now();
@@ -315,6 +315,24 @@ router.get("/sessions/:id/receipt", team, wrap((req, res) => {
     room_name: s.room_name, started_at: s.started_at, ended_at: s.ended_at, time_amount: s.time_amount, items: itemsOf(s.id), gift: s.gift, package: s.package, package_value: s.package_value, coupon: s.coupon, coupon_off: s.coupon_off, total: s.total, debt: s.debt,
     phone, name: s.customer_name || "", loyalty: phone ? loyalty.lookup(s.place_id, loyalty.localPhone(phone)) : null
   });
+}));
+
+/** The times a place can still give to someone who calls. Works before the place is approved and with booking from the site turned off. */
+const callable = req => {
+  const place = db.prepare("SELECT * FROM places WHERE id=?").get(req.session.placeId);
+  return place.open_minute === null || place.close_minute === null ? fail(409, "حدد مواعيد الفتح والقفل من «بيانات المكان» الأول.") : place;
+};
+router.get("/owner/slots", team, wrap((req, res) => {
+  const place = callable(req);
+  if (!req.query.date) return res.json({ days: bookableDays(place).filter(d => d.open).map(d => d.date) });
+  const { room, date, hours } = readRequest(place, req.query);
+  res.json({ slots: slots(place, room, date, hours) });
+}));
+router.post("/owner/bookings", team, wrap((req, res) => {
+  const place = callable(req), name = clean(req.body.name).slice(0, 60), phone = u.normalizePhone(req.body.phone);
+  if (name.length < 2 || !u.validPhone(phone)) fail(400, "اكتب اسم العميل ورقم تليفون صحيح.");
+  const booking = take.immediate(place, req.body, { name, phone, note: clean(req.body.note).slice(0, 300) });
+  res.status(201).json({ id: booking.id, code: booking.code, price: booking.price });
 }));
 
 const NEXT = { confirm: ["pending", "confirmed"], reject: ["pending", "rejected"], cancel: ["confirmed", "cancelled"], complete: ["confirmed", "completed"], no_show: ["confirmed", "no_show"] };

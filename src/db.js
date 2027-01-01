@@ -305,6 +305,7 @@ ensureColumn("places", "screen_note", "TEXT NOT NULL DEFAULT ''");
 db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_places_screen ON places(screen_token)");
 // Bookings made together share a group.
 ensureColumn("bookings", "group_id", "TEXT");
+ensureColumn("bookings", "by_place", "INTEGER NOT NULL DEFAULT 0"); // written down by the place for someone who called; it has no customer account
 // How much of the play time a package covered, and what a coupon took off.
 ensureColumn("play_sessions", "package_sale_id", "INTEGER REFERENCES package_sales(id) ON DELETE SET NULL");
 ensureColumn("play_sessions", "package_minutes", "INTEGER NOT NULL DEFAULT 0");
