@@ -1,6 +1,6 @@
 const crypto = require("crypto");
 const db = require("./db");
-const { MINUTE, addDays, cairoDate, cairoToEpoch, isDate, openWindow, currentBusinessDate } = require("./time");
+const { MINUTE, addDays, cairoDate, cairoToEpoch, isDate, openWindow, isOpenFor, currentBusinessDate } = require("./time");
 const { rulesOf, charge } = require("./pricing");
 const { isOut } = require("./care");
 const coupons = require("./coupons");
@@ -26,6 +26,13 @@ function busyRanges(roomId, from, to, now = Date.now()) {
 function bookableDays(place, now = Date.now()) {
   const first = currentBusinessDate(place, now) || cairoDate(now);
   return Array.from({ length: DAYS_AHEAD }, (_, i) => addDays(first, i)).map(date => ({ date, open: openWindow(place, date) !== null }));
+}
+
+/** Bookings still ahead that the place's hours no longer cover, as when a holiday is added after them. The place answers them itself. */
+function outsideHours(place, now = Date.now()) {
+  if (place.open_minute === null || place.close_minute === null) return [];
+  return db.prepare(`SELECT id,customer_name,room_name,start_at,end_at FROM bookings WHERE place_id=@id AND start_at>@now AND ${HOLDING} ORDER BY start_at`).all({ id: place.id, now })
+    .filter(b => !isOpenFor(place, b.start_at, b.end_at)).map(({ end_at: _end, ...b }) => b);
 }
 
 function slots(place, room, date, hours, now = Date.now()) {
@@ -92,4 +99,4 @@ function together(place, input) {
     .map(r => ({ id: r.id, name: r.name, slot: slots(place, r, date, hours).find(s => s.start === start) })).filter(r => r.slot?.free).map(({ slot, ...r }) => ({ ...r, price: slot.price, multi: slot.multi ?? null }));
 }
 
-module.exports = { busyRanges, HOLDING, DAYS_AHEAD, bookableDays, slots, readRequest, create, take, together, DESK };
+module.exports = { busyRanges, HOLDING, DAYS_AHEAD, bookableDays, outsideHours, slots, readRequest, create, take, together, DESK };

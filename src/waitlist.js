@@ -1,6 +1,6 @@
 // Customers waiting for a taken time to open up, and the reminder before a booking. watch() runs every minute.
 const db = require("./db");
-const { MINUTE } = require("./time");
+const { MINUTE, isOpenFor } = require("./time");
 const { listedPlace } = require("./places");
 const { busyRanges, readRequest, slots } = require("./bookings");
 const { push } = require("./push");
@@ -23,7 +23,7 @@ function watch(now = Date.now()) {
   db.prepare("DELETE FROM waitlist WHERE start_at<=?").run(now);
   for (const w of db.prepare("SELECT w.*,r.name AS room_name FROM waitlist w JOIN rooms r ON r.id=w.room_id WHERE w.notified_at IS NULL").all()) {
     const place = listedPlace(w.place_id);
-    if (!place?.booking_enabled || busyRanges(w.room_id, w.start_at, w.end_at, now).some(b => b.start < w.end_at && b.end > w.start_at)) continue;
+    if (!place?.booking_enabled || !isOpenFor(place, w.start_at, w.end_at) || busyRanges(w.room_id, w.start_at, w.end_at, now).some(b => b.start < w.end_at && b.end > w.start_at)) continue;
     db.prepare("UPDATE waitlist SET notified_at=? WHERE id=?").run(now, w.id);
     const text = `${w.room_name} في ${place.name} فضيت ${day.format(w.start_at)} الساعة ${clock.format(w.start_at)}. احجزها قبل غيرك.`;
     if (!push(w.customer_id, "الميعاد اللي مستنيه فضي", text, `/place/${place.id}`)) tellCustomer(w.customer_id, "الميعاد اللي مستنيه على Pausa فضي", text);

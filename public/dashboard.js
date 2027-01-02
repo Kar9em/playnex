@@ -11,7 +11,7 @@ async function dashboardPage(view) {
   const tab = $("#tab"), pending = () => board.bookings.filter(b => b.status === "pending" && b.start_at > board.now);
   const now = () => Date.now() + clockGap;
   const page = { paint, now, staff, rooms: () => board.rooms, current: () => dashboardTab, shift: () => board.shift, menu: () => menu, packages: () => board.packages, refreshMenu: async () => { menu = await api("GET", "/api/owner/menu"); }, reload: () => reload(), redraw: () => draw[dashboardTab]() };
-  const accounts = accountPages(page), team = teamPages(page, accounts), perks = perkPages(page), care = carePages(page, accounts), guests = guestPages(page), calls = phoneBookings(page), qr = qrPages(page, () => place);
+  const accounts = accountPages(page), team = teamPages(page, accounts), perks = perkPages(page), care = carePages(page, accounts), guests = guestPages(page), calls = phoneBookings(page), special = specialDays(page, () => place, () => refreshMedia()), qr = qrPages(page, () => place);
 
   // The first drawing of a tab fills it, and later ones change only what is new in it.
   let painted = false;
@@ -139,7 +139,7 @@ async function dashboardPage(view) {
 
   /* Place details */
   const timeValue = m => m === null ? "" : `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
-  const partsOf = p => JSON.stringify([p.rooms, p.photos, p.logo, p.offer, p.offer_until, p.located]);
+  const partsOf = p => JSON.stringify([p.rooms, p.photos, p.logo, p.offer, p.offer_until, p.located, p.special_days, p.outside]);
   let drawnParts;
   function drawPlace() {
     drawnParts = partsOf(place);
@@ -148,6 +148,7 @@ async function dashboardPage(view) {
         <div class="lines">${place.rooms.map(r => `<div class="row between" data-edit="${r.id}"><div><strong>${esc(r.name)}</strong><p class="muted small">${consoleHtml(r.console_type)}، ${r.console_type === "PC" ? "" : `${r.controllers} دراع، `}${rateText(r)}</p></div><div class="row"><button class="btn ghost slim" data-edit-room>تعديل</button><button class="btn ghost slim" data-delete-room>حذف</button></div></div>`).join("") || `<p class="muted">لسه مفيش رومات.</p>`}</div></section>
       <section class="panel stack"><div class="row between"><h2>عرض على صفحتك</h2><div class="row"><button class="btn slim" data-offer>${place.offer ? "تعديل" : "+ عرض"}</button>${place.offer ? `<button class="btn ghost slim" data-offer-off>شيل العرض</button>` : ""}</div></div>
         ${place.offer ? `${offerHtml(place)}${place.offer_until && place.offer_until < isoDay(now() - 6 * 3600000) ? `<p class="muted small">العرض ده خلص ومش ظاهر للعملاء.</p>` : ""}` : `<p class="muted">اكتب عرض زي «ساعتين والتالتة هدية»، وهيظهر للعملاء على كارت المكان وصفحته.</p>`}</section>
+      ${special.html()}
       <section class="panel stack"><h2>الموقع على الخريطة</h2><p class="muted">${place.located ? "موقعك متحدد، ومكانك بيظهر للي بيدوّر على «الأقرب ليا»." : "لسه مش متحدد. وانت في المكان، افتح الصفحة من موبايلك ودوس الزرار، عشان تظهر للي بيدوّر على «الأقرب ليا»."}</p><div><button class="btn ${place.located ? "ghost" : ""} slim" data-locate>${place.located ? "حدّده تاني من هنا" : "أنا في المكان دلوقتي، حدّد موقعي"}</button></div></section>
       <section class="panel stack"><h2>الصور</h2><div class="row"><div class="logo">${place.logo ? `<img src="${esc(place.logo)}" alt="اللوجو">` : "؟"}</div><label class="field">اللوجو (لحد 2MB)<input type="file" id="logo" accept="image/png,image/jpeg,image/webp"></label></div>
         <div class="thumbs">${place.photos.map(x => `<figure><img src="${esc(x.url)}" alt=""><button class="link small" data-photo="${x.id}">حذف</button></figure>`).join("")}</div>
@@ -259,7 +260,7 @@ async function dashboardPage(view) {
     if (!button) return;
     const room = board.rooms.find(r => r.id === Number(hit("[data-room]")?.dataset.room)), d = button.dataset;
     if (d.tab) return run(null, () => show(d.tab));
-    if (accounts.click(button) || team.click(button) || perks.click(button) || qr.click(button) || care.click(button) || guests.click(button) || calls.click(button)) return;
+    if (accounts.click(button) || team.click(button) || perks.click(button) || qr.click(button) || care.click(button) || guests.click(button) || calls.click(button) || special.click(button)) return;
     if (d.orderAct) return act(button, "POST", `/api/owner/orders/${d.id}/${d.orderAct}`).then(done => { if (done && d.orderAct === "accept") toast(done.on_session ? "الطلب نزل على حساب الجلسة." : "الطلب اتقبل واتسجل بيع كاش."); });
     if (d.chat) return openChat(Number(d.chat), "owner", d.title, () => { drawChats().catch(() => {}); reload().catch(() => {}); });
     if (d.act) {

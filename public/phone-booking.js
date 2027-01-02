@@ -6,6 +6,7 @@ function phoneBookings(page) {
     const rooms = page.rooms();
     if (!rooms.length) return toast(page.staff ? "لسه مفيش رومات في المكان." : "ضيف أول روم من «بيانات المكان».", true);
     const { days } = await api("GET", "/api/owner/slots");
+    if (!days.length) return toast("المكان مقفول الأسبوعين الجايين. راجع «أيام بمواعيد خاصة» في «بيانات المكان».", true);
     openForm({
       title: "حجز بالتليفون", submit: "سجّل الحجز", draft: false, text: "الميعاد بيتقفل على الموقع أول ما تسجله.",
       fields: [{ name: "name", label: "اسم العميل", attrs: { minlength: 2, maxlength: 60, autocomplete: "off" } }, { name: "phone", label: "تليفونه", type: "tel", attrs: { dir: "ltr", autocomplete: "off" } },

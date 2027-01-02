@@ -267,6 +267,8 @@ for (const column of ["secondary_phone", "address", "description", "opening_hour
 }
 ensureColumn("places", "open_minute", "INTEGER");
 ensureColumn("places", "close_minute", "INTEGER");
+// Dates with their own hours, as JSON: [{from,to,open,close,label}]. open and close are empty when the place is closed. Read by src/time.js.
+ensureColumn("places", "special_days", "TEXT NOT NULL DEFAULT '[]'");
 ensureColumn("places", "booking_enabled", "INTEGER NOT NULL DEFAULT 1");
 ensureColumn("places", "suspended", "INTEGER NOT NULL DEFAULT 0");
 ensureColumn("places", "verified_email", "TEXT DEFAULT ''"); // confirmed by a code, so it is asked for once

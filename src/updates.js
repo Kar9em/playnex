@@ -2,6 +2,10 @@
 // Every version in package.json needs an entry here. A version with no items reaches open pages without a message.
 // for: "all", "owner" (people running a place), "staff" (who work for them) or "customer" (also visitors who have not signed in).
 const RELEASES = [
+  { version: "2.24.0", items: [
+    { for: "owner", text: "أيام بمواعيد خاصة: اقفل يوم العيد، أو حط مواعيد رمضان من دلوقتي من «بيانات المكان». الحجز بيمشي عليها لوحده." },
+    { for: "customer", text: "مواعيد الأماكن في الأعياد ورمضان بتظهر في صفحة المكان، أول ما المكان يحددها." }
+  ] },
   { version: "2.23.0", items: [
     { for: "owner", text: "حجز بالتليفون: حد كلمك يحجز؟ سجّله من «الحجوزات»، والميعاد يتقفل على الموقع ومحدش ياخده." },
     { for: "staff", text: "حد كلمك يحجز؟ سجّله من «الحجوزات»، والميعاد يتقفل على الموقع." }

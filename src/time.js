@@ -23,13 +23,27 @@ const weekday = date => new Date(date + "T00:00:00Z").getUTCDay();
 const isDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value + "T00:00:00Z")) &&
   new Date(value + "T00:00:00Z").toISOString().slice(0, 10) === value;
 
+const specialDays = place => JSON.parse(place.special_days || "[]");
+
 /** The opening window that starts on the given date, or null when the place is closed that day. */
 function openWindow(place, date) {
   if (place.open_minute === null || place.close_minute === null) return null;
-  if (String(place.closed_days || "").split(",").filter(Boolean).includes(String(weekday(date)))) return null;
-  const close = place.close_minute <= place.open_minute ? place.close_minute + 1440 : place.close_minute;
-  return { from: place.open_minute, to: close, start: cairoToEpoch(date, place.open_minute), end: cairoToEpoch(date, close) };
+  const special = specialDays(place).find(d => d.from <= date && date <= d.to);
+  if (special && special.open === null) return null;
+  // Over a longer period the weekly day off stays; a single date was picked on purpose, so it opens.
+  if (special?.from !== date || special.to !== date) {
+    if (String(place.closed_days || "").split(",").filter(Boolean).includes(String(weekday(date)))) return null;
+  }
+  const { open, close: shut } = special || { open: place.open_minute, close: place.close_minute };
+  const close = shut <= open ? shut + 1440 : shut;
+  return { from: open, to: close, start: cairoToEpoch(date, open), end: cairoToEpoch(date, close) };
 }
+
+/** Whether the place is open for all of this time. After midnight it can belong to the day before. */
+const isOpenFor = (place, start, end) => [addDays(cairoDate(start), -1), cairoDate(start)].some(date => {
+  const w = openWindow(place, date);
+  return w && start >= w.start && end <= w.end;
+});
 
 /** The date whose opening window covers now. After midnight that can still be yesterday. */
 function currentBusinessDate(place, now = Date.now()) {
@@ -51,4 +65,4 @@ function businessDayStart(now = Date.now()) {
 const businessDate = (now = Date.now()) => cairoDate(businessDayStart(now));
 const dayStart = date => cairoToEpoch(date, 360);
 
-module.exports = { MINUTE, DAY, cairoToEpoch, cairoDate, addDays, weekday, isDate, openWindow, currentBusinessDate, businessDayStart, businessDate, dayStart };
+module.exports = { MINUTE, DAY, cairoToEpoch, cairoDate, addDays, weekday, isDate, specialDays, openWindow, isOpenFor, currentBusinessDate, businessDayStart, businessDate, dayStart };

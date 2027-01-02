@@ -24,6 +24,12 @@ function hoursText(p) {
   const off = String(p.closed_days || "").split(",").filter(Boolean).map(d => WEEKDAYS[d]);
   return hours + (off.length ? `، إجازة ${off.join(" و")}` : "") + (p.opening_hours ? `. ${p.opening_hours}` : "");
 }
+/** A date, or a period, with its own hours. */
+function specialText(d) {
+  const name = (date, options) => cairo({ day: "numeric", month: "long", ...options }).format(Date.parse(date + "T12:00:00Z"));
+  const hours = d.open === null ? "مقفول" : d.open === d.close ? "مفتوح 24 ساعة" : `من ${minuteText(d.open)} لـ ${minuteText(d.close)}`;
+  return `${d.label ? `${d.label}، ` : ""}${d.from === d.to ? name(d.from, { weekday: "long" }) : `من ${name(d.from)} لـ ${name(d.to)}`}: ${hours}`;
+}
 
 /* Navigation */
 function go(path, replace = false) {
@@ -163,7 +169,7 @@ async function placePage(view, id) {
     let fresh;
     try { fresh = await load(); } catch (error) { if (error.status === 404 && page.isConnected) await render(); return; }
     if (!page.isConnected) return;
-    const bookable = ([p]) => JSON.stringify([p.rooms, p.booking_enabled, p.open_minute, p.close_minute, p.closed_days, p.open_now, p.price_rules]);
+    const bookable = ([p]) => JSON.stringify([p.rooms, p.booking_enabled, p.open_minute, p.close_minute, p.closed_days, p.special_days, p.open_now, p.price_rules]);
     const same = bookable(fresh) === bookable(data);
     data = fresh;
     morph(view, placeHtml(...data));
@@ -186,7 +192,7 @@ function placeHtml(p, menu, events, liked) {
   const phones = [p.phone, p.secondary_phone].filter(Boolean).map(n => `<a class="ltr" href="tel:${esc(n)}">${esc(n)}</a>`).join(" و ");
   const info = [
     [p.governorate, p.area, p.address].filter(Boolean).length && ["العنوان", esc([p.address, p.area, p.governorate].filter(Boolean).join("، ")) + (p.maps_url ? ` <a href="${esc(p.maps_url)}" target="_blank" rel="noopener">افتح الخريطة</a>` : "")],
-    hoursText(p) && ["المواعيد", esc(hoursText(p))], phones && ["التليفون", phones],
+    hoursText(p) && ["المواعيد", esc(hoursText(p))], p.open_minute !== null && p.special_days.length && ["مواعيد خاصة", p.special_days.map(d => esc(specialText(d))).join("<br>")], phones && ["التليفون", phones],
     p.social_url && ["السوشيال", `<a href="${esc(p.social_url)}" target="_blank" rel="noopener">صفحة المكان</a>`]
   ].filter(Boolean);
   return `<div class="stack">
@@ -219,6 +225,7 @@ async function bookingPanel(box, p) {
   try { ({ days } = await api("GET", `/api/places/${p.id}/availability`)); }
   catch (error) { box.insertAdjacentHTML("beforeend", `<p class="muted">${esc(error.message)}</p>`); return; }
   const open = days.filter(d => d.open);
+  if (!open.length) { box.insertAdjacentHTML("beforeend", `<p class="muted">المكان مقفول الأسبوعين الجايين. شوف «مواعيد خاصة» في بيانات المكان.</p>`); return; }
   const state = { also: [], room: p.rooms[0].id, date: open[0]?.date, hours: 1, mode: "single", start: null }, saved = visit.get("pick-" + p.id);
   if (saved && p.rooms.some(r => r.id === saved.room) && open.some(d => d.date === saved.date)) Object.assign(state, saved, { also: saved.also || [] });
   const area = document.createElement("div");
